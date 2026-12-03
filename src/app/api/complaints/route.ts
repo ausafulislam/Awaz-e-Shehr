@@ -102,6 +102,18 @@ export async function GET(request: Request) {
     const complaints = snapshot.docs
       .map((doc) => {
         const data = doc.data();
+        const toIso = (val: unknown): string => {
+          if (typeof val === 'string') return val;
+          if (
+            typeof val === 'object' &&
+            val !== null &&
+            'toDate' in val &&
+            typeof (val as { toDate?: unknown }).toDate === 'function'
+          ) {
+            return (val as { toDate: () => Date }).toDate().toISOString();
+          }
+          return '';
+        };
         return {
           id: doc.id,
           uid: data.uid,
@@ -116,13 +128,13 @@ export async function GET(request: Request) {
           reportText: data.reportText,
           emailSubject: data.emailSubject ?? undefined,
           channelChoice: data.channelChoice,
-          channelIds: data.channelIds ?? ['ke_email'],
+          channelIds: Array.isArray(data.channelIds) ? data.channelIds : ['ke_email'],
           status: data.status,
-          statuses: data.statuses ?? [data.status],
+          statuses: Array.isArray(data.statuses) ? data.statuses : [data.status],
           gmailMessageId: data.gmailMessageId ?? undefined,
           userReference: data.userReference ?? undefined,
-          createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
-          updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
+          createdAt: toIso(data.createdAt),
+          updatedAt: toIso(data.updatedAt),
         };
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))

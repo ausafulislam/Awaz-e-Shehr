@@ -17,9 +17,21 @@ interface ServerVarItem {
   present: boolean;
 }
 
+interface DiagnosticsChecks {
+  privateKeyPem: { valid: boolean; reason: string };
+  projectIdMatchesPublic: boolean;
+  firestoreCheck: {
+    ok: boolean;
+    code?: string;
+    diagnostic?: string;
+    message?: string;
+  };
+}
+
 interface DiagnosticsApiResponse {
   serviceMode: 'real' | 'mock';
   serverVars: ServerVarItem[];
+  checks?: DiagnosticsChecks;
 }
 
 export default function DiagnosticsPage() {
@@ -224,37 +236,113 @@ export default function DiagnosticsPage() {
             </div>
           </div>
         ) : serverData ? (
-          <ul className="divide-y divide-white/[0.06]">
-            {serverData.serverVars.map((item) => (
-              <li
-                key={item.name}
-                className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <code className="font-mono text-xs sm:text-sm text-white break-all">{item.name}</code>
-                  <span className="text-[11px] text-secondary-text">
-                    {item.required ? '(required)' : '(optional)'}
+          <div className="flex flex-col gap-5">
+            {serverData.checks && (
+              <div className="rounded-2xl bg-surface-2 border border-white/[0.08] p-4 flex flex-col gap-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-secondary-text">
+                  Live Firebase & Firestore Checks
+                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="text-white">FIREBASE_PRIVATE_KEY PEM format</span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
+                      serverData.checks.privateKeyPem.valid
+                        ? 'bg-primary/15 border-primary/35 text-primary'
+                        : 'bg-emergency/15 border-emergency/40 text-emergency'
+                    }`}
+                  >
+                    {serverData.checks.privateKeyPem.valid ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <XCircle className="w-3.5 h-3.5" />
+                    )}
+                    <span>{serverData.checks.privateKeyPem.reason}</span>
                   </span>
                 </div>
-                <span
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
-                    item.present
-                      ? 'bg-primary/15 border-primary/35 text-primary'
-                      : item.required
-                      ? 'bg-emergency/15 border-emergency/40 text-emergency'
-                      : 'bg-surface-2 border-white/10 text-secondary-text'
-                  }`}
-                >
-                  {item.present ? (
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                  ) : (
-                    <XCircle className="w-3.5 h-3.5" />
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="text-white">
+                    FIREBASE_PROJECT_ID matches NEXT_PUBLIC_FIREBASE_PROJECT_ID
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
+                      serverData.checks.projectIdMatchesPublic
+                        ? 'bg-primary/15 border-primary/35 text-primary'
+                        : 'bg-emergency/15 border-emergency/40 text-emergency'
+                    }`}
+                  >
+                    {serverData.checks.projectIdMatchesPublic ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <XCircle className="w-3.5 h-3.5" />
+                    )}
+                    <span>{serverData.checks.projectIdMatchesPublic ? 'matched' : 'mismatch'}</span>
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1.5 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-white">Firestore query (/api/complaints check)</span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
+                        serverData.checks.firestoreCheck.ok
+                          ? 'bg-primary/15 border-primary/35 text-primary'
+                          : 'bg-emergency/15 border-emergency/40 text-emergency'
+                      }`}
+                    >
+                      {serverData.checks.firestoreCheck.ok ? (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <XCircle className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {serverData.checks.firestoreCheck.ok
+                          ? 'reachable'
+                          : serverData.checks.firestoreCheck.diagnostic ||
+                            serverData.checks.firestoreCheck.code ||
+                            'failed'}
+                      </span>
+                    </span>
+                  </div>
+                  {!serverData.checks.firestoreCheck.ok && serverData.checks.firestoreCheck.message && (
+                    <p className="text-xs text-emergency">
+                      {serverData.checks.firestoreCheck.message}
+                    </p>
                   )}
-                  <span>{item.present ? 'present' : 'missing'}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
+                </div>
+              </div>
+            )}
+
+            <ul className="divide-y divide-white/[0.06]">
+              {serverData.serverVars.map((item) => (
+                <li
+                  key={item.name}
+                  className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <code className="font-mono text-xs sm:text-sm text-white break-all">{item.name}</code>
+                    <span className="text-[11px] text-secondary-text">
+                      {item.required ? '(required)' : '(optional)'}
+                    </span>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
+                      item.present
+                        ? 'bg-primary/15 border-primary/35 text-primary'
+                        : item.required
+                        ? 'bg-emergency/15 border-emergency/40 text-emergency'
+                        : 'bg-surface-2 border-white/10 text-secondary-text'
+                    }`}
+                  >
+                    {item.present ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <XCircle className="w-3.5 h-3.5" />
+                    )}
+                    <span>{item.present ? 'present' : 'missing'}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
       </section>
     </main>
