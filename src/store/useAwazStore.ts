@@ -39,6 +39,7 @@ const EMPTY_FIELDS: ComplaintFields = {
 };
 
 let activeSessionTeardown: (() => void) | null = null;
+let complaintsLoadPromise: Promise<void> | null = null;
 export function registerLiveSessionTeardown(fn: (() => void) | null) {
   activeSessionTeardown = fn;
 }
@@ -85,6 +86,7 @@ interface AwazStoreState {
   // Complaints History
   complaints: ComplaintRecord[];
   complaintsLoading: boolean;
+  complaintsLoadedForUid: string | null;
 
   // UI Chrome & Overlays
   consentModalOpen: boolean;
@@ -137,7 +139,7 @@ interface AwazStoreState {
   upsertComplaintResult: (record: ComplaintRecord, whatsappUrl?: string | null) => void;
   setLastWhatsappUrl: (url: string | null) => void;
 
-  loadComplaints: () => Promise<void>;
+  loadComplaints: (force?: boolean) => Promise<void>;
   saveNewComplaint: (
     payload: Omit<ComplaintRecord, 'id' | 'uid' | 'createdAt' | 'updatedAt'> & {
       consumerNumber?: string | null;
@@ -196,6 +198,7 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
 
   complaints: [],
   complaintsLoading: false,
+  complaintsLoadedForUid: null,
 
   consentModalOpen: false,
   micModalOpen: false,
@@ -226,6 +229,8 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
           : user && state.user?.uid === user.uid
           ? state.gmailAccessToken
           : null,
+      complaintsLoadedForUid:
+        user && state.user?.uid === user.uid ? state.complaintsLoadedForUid : null,
     })),
 
   signInWithGoogle: async (options) => {
@@ -234,7 +239,7 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
       user: profile,
       gmailAccessToken: null,
     });
-    await get().loadComplaints();
+    await get().loadComplaints(true);
     return profile;
   },
 
@@ -244,6 +249,7 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
     } catch {
       // ignore teardown errors
     }
+    complaintsLoadPromise = null;
     await authService.signOut();
     set({
       user: null,
@@ -251,6 +257,8 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
       consentAccepted: false,
       saveTranscriptOptIn: false,
       complaints: [],
+      complaintsLoading: false,
+      complaintsLoadedForUid: null,
       transcript: [],
       fields: { ...EMPTY_FIELDS },
       sessionActive: false,
@@ -394,32 +402,52 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
 
   setLastWhatsappUrl: (lastWhatsappUrl) => set({ lastWhatsappUrl }),
 
-  loadComplaints: async () => {
+  loadComplaints: async (force = false) => {
     const currentUser = get().user;
     const mocksEnabled = isUseMocksEnabled();
     if (!mocksEnabled && (!currentUser || !isFirebaseBrowserConfigured())) {
-      set({ complaints: [], complaintsLoading: false });
+      set({ complaints: [], complaintsLoading: false, complaintsLoadedForUid: null });
       return;
     }
     const uid = currentUser?.uid || (mocksEnabled ? 'demo-user-karachi-01' : '');
     if (!uid) {
-      set({ complaints: [], complaintsLoading: false });
+      set({ complaints: [], complaintsLoading: false, complaintsLoadedForUid: null });
       return;
     }
-    set({ complaintsLoading: true });
-    try {
-      const items = await complaintsService.listComplaints(uid);
-      set({ complaints: items, complaintsLoading: false });
-    } catch (err) {
-      set({ complaintsLoading: false });
-      if (!mocksEnabled && err instanceof Error) {
-        get().addToast({
-          type: 'error',
-          title: 'Could not load complaints',
-          description: err.message,
-        });
-      }
+    if (!force && get().complaintsLoadedForUid === uid) {
+      return;
     }
+    if (complaintsLoadPromise) {
+      return complaintsLoadPromise;
+    }
+
+    set({ complaintsLoading: true });
+    complaintsLoadPromise = (async () => {
+      try {
+        const items = await complaintsService.listComplaints(uid);
+        set({
+          complaints: items,
+          complaintsLoading: false,
+          complaintsLoadedForUid: uid,
+        });
+      } catch (err) {
+        set({
+          complaintsLoading: false,
+          complaintsLoadedForUid: uid,
+        });
+        if (!mocksEnabled && err instanceof Error) {
+          get().addToast({
+            type: 'error',
+            title: 'Could not load complaints',
+            description: err.message,
+          });
+        }
+      } finally {
+        complaintsLoadPromise = null;
+      }
+    })();
+
+    return complaintsLoadPromise;
   },
 
   saveNewComplaint: async (payload) => {

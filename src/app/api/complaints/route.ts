@@ -92,38 +92,41 @@ export async function GET(request: Request) {
       );
     }
 
+    // Query on single-field `uid` index only (avoids composite index FAILED_PRECONDITION 500)
     const snapshot = await db
       .collection('complaints')
       .where('uid', '==', uid)
-      .orderBy('createdAt', 'desc')
-      .limit(50)
+      .limit(200)
       .get();
 
-    const complaints = snapshot.docs.map((doc) => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        uid: data.uid,
-        category: data.category,
-        categoryConfidence: data.categoryConfidence ?? 0.9,
-        area: data.area,
-        startedAt: data.startedAt,
-        impact: data.impact,
-        consumerRefMasked: data.consumerRefMasked ?? null,
-        hazardFlag: Boolean(data.hazardFlag),
-        summary: data.summary,
-        reportText: data.reportText,
-        emailSubject: data.emailSubject ?? undefined,
-        channelChoice: data.channelChoice,
-        channelIds: data.channelIds ?? ['ke_email'],
-        status: data.status,
-        statuses: data.statuses ?? [data.status],
-        gmailMessageId: data.gmailMessageId ?? undefined,
-        userReference: data.userReference ?? undefined,
-        createdAt: data.createdAt,
-        updatedAt: data.updatedAt,
-      };
-    });
+    const complaints = snapshot.docs
+      .map((doc) => {
+        const data = doc.data();
+        return {
+          id: doc.id,
+          uid: data.uid,
+          category: data.category,
+          categoryConfidence: data.categoryConfidence ?? 0.9,
+          area: data.area,
+          startedAt: data.startedAt,
+          impact: data.impact,
+          consumerRefMasked: data.consumerRefMasked ?? null,
+          hazardFlag: Boolean(data.hazardFlag),
+          summary: data.summary,
+          reportText: data.reportText,
+          emailSubject: data.emailSubject ?? undefined,
+          channelChoice: data.channelChoice,
+          channelIds: data.channelIds ?? ['ke_email'],
+          status: data.status,
+          statuses: data.statuses ?? [data.status],
+          gmailMessageId: data.gmailMessageId ?? undefined,
+          userReference: data.userReference ?? undefined,
+          createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
+          updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
+        };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 50);
 
     logServerEvent({ event: 'complaints_list', uid, status: 200 });
     return NextResponse.json({ complaints }, { status: 200 });

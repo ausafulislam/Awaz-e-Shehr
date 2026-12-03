@@ -35,14 +35,20 @@ export default function LandingPage() {
   const dismissPwaHint = useAwazStore((s) => s.dismissPwaHint);
   const addToast = useAwazStore((s) => s.addToast);
 
+  const authInitialized = useAwazStore((s) => s.authInitialized);
+  const useMocks = useAwazStore((s) => s.useMocks);
+  const complaintsLoadedForUid = useAwazStore((s) => s.complaintsLoadedForUid);
+
   const [orbSize, setOrbSize] = useState(320);
   const t = getDictionary(language);
 
   useEffect(() => {
-    if (complaints.length === 0) {
+    if (!authInitialized) return;
+    const targetUid = user?.uid || (useMocks ? 'demo-user-karachi-01' : null);
+    if (targetUid && complaintsLoadedForUid !== targetUid) {
       loadComplaints();
     }
-  }, [complaints.length, loadComplaints]);
+  }, [authInitialized, complaintsLoadedForUid, loadComplaints, useMocks, user?.uid]);
 
   useEffect(() => {
     const updateSize = () => {

@@ -59,15 +59,19 @@ export default function ComplaintsPage() {
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const complaintsLoadedForUid = useAwazStore((s) => s.complaintsLoadedForUid);
+
   const t = getDictionary(language);
   const firebaseConfigured = isFirebaseBrowserConfigured();
   const guestBlocked = !useMocks && firebaseConfigured && authInitialized && !user;
 
   useEffect(() => {
-    if (!guestBlocked && complaints.length === 0) {
+    if (!authInitialized || guestBlocked) return;
+    const targetUid = user?.uid || (useMocks ? 'demo-user-karachi-01' : null);
+    if (targetUid && complaintsLoadedForUid !== targetUid) {
       loadComplaints();
     }
-  }, [complaints.length, guestBlocked, loadComplaints]);
+  }, [authInitialized, complaintsLoadedForUid, guestBlocked, loadComplaints, useMocks, user?.uid]);
 
   const filtered = useMemo(() => {
     return complaints.filter((c) => {

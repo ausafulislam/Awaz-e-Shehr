@@ -47,7 +47,22 @@ export async function requireAuth(request: Request): Promise<VerifiedUser> {
       email: typeof decoded.email === 'string' ? decoded.email : null,
       name: typeof decoded.name === 'string' ? decoded.name : null,
     };
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    const errCode =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code: unknown }).code)
+        : '';
+    if (
+      /app\/invalid-credential|DECODER|PEM|private key|invalid_grant/i.test(`${errCode} ${msg}`)
+    ) {
+      throw new ApiError(
+        503,
+        'NOT_CONFIGURED',
+        'Firebase server credentials (FIREBASE_PRIVATE_KEY / FIREBASE_CLIENT_EMAIL) are invalid or malformed.',
+        ['FIREBASE_PRIVATE_KEY', 'FIREBASE_CLIENT_EMAIL']
+      );
+    }
     throw new ApiError(401, 'INVALID_TOKEN', 'Session expired or invalid. Please sign in again.');
   }
 }
