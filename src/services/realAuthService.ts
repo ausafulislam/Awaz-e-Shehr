@@ -11,15 +11,21 @@ import {
   signOut as firebaseSignOut,
   type User,
 } from 'firebase/auth';
-import { getClientAuth, isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
+import {
+  getClientAuth,
+  getFirebaseConfigErrorMessage,
+  isFirebaseBrowserConfigured,
+  isUseMocksEnabled,
+} from '@/lib/firebaseClient';
 import type { UserProfile } from '@/types/awaz';
 import type { IAuthService } from './interfaces';
-import { mockAuthService } from './mockAuthService';
 
 const GMAIL_COMPOSE_SCOPE = 'https://www.googleapis.com/auth/gmail.compose';
 
 export type AuthErrorCode =
+  | 'CONFIG_MISSING'
   | 'POPUP_BLOCKED'
+  | 'REDIRECTING'
   | 'CANCELLED'
   | 'GMAIL_SCOPE_REFUSED'
   | 'SESSION_EXPIRED'
@@ -58,6 +64,22 @@ export function mapFirebaseUser(fbUser: User, gmailConnected = false): UserProfi
 function isMobileBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
   return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+}
+
+function shouldFallbackToRedirect(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code: unknown }).code)
+      : '';
+  if (code === 'auth/popup-blocked') return true;
+  if (
+    isMobileBrowser() &&
+    (code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/web-storage-unsupported')
+  ) {
+    return true;
+  }
+  return false;
 }
 
 async function verifyGmailComposeScope(accessToken: string): Promise<boolean> {
@@ -108,12 +130,35 @@ function mapFirebaseAuthError(err: unknown): AuthFlowError {
   );
 }
 
+function requireRealClientAuth() {
+  if (isUseMocksEnabled()) {
+    throw new AuthFlowError('AUTH_FAILED', 'Real Firebase auth was called while mock mode is enabled.');
+  }
+  if (!isFirebaseBrowserConfigured()) {
+    throw new AuthFlowError(
+      'CONFIG_MISSING',
+      getFirebaseConfigErrorMessage() || 'Firebase is not configured.'
+    );
+  }
+  const auth = getClientAuth();
+  if (!auth) {
+    throw new AuthFlowError(
+      'CONFIG_MISSING',
+      getFirebaseConfigErrorMessage() || 'Firebase Auth failed to initialize in the browser.'
+    );
+  }
+  return auth;
+}
+
 export interface AuthRedirectOutcome {
   profile: UserProfile | null;
   gmailAccessToken: string | null;
 }
 
 export async function consumePendingRedirectResult(): Promise<AuthRedirectOutcome> {
+  if (isUseMocksEnabled() || !isFirebaseBrowserConfigured()) {
+    return { profile: null, gmailAccessToken: null };
+  }
   const auth = getClientAuth();
   if (!auth) return { profile: null, gmailAccessToken: null };
   try {
@@ -137,6 +182,9 @@ export async function consumePendingRedirectResult(): Promise<AuthRedirectOutcom
 export function subscribeToAuthChanges(
   onUser: (profile: UserProfile | null) => void
 ): () => void {
+  if (isUseMocksEnabled() || !isFirebaseBrowserConfigured()) {
+    return () => {};
+  }
   const auth = getClientAuth();
   if (!auth) {
     return () => {};
@@ -152,13 +200,7 @@ export function subscribeToAuthChanges(
 
 export const realAuthService: IAuthService = {
   async signInWithGoogle(options?: { useRedirect?: boolean }): Promise<UserProfile> {
-    if (!isFirebaseBrowserConfigured()) {
-      return mockAuthService.signInWithGoogle(options);
-    }
-    const auth = getClientAuth();
-    if (!auth) {
-      return mockAuthService.signInWithGoogle(options);
-    }
+    const auth = requireRealClientAuth();
 
     // Basic profile only on initial sign-in; Gmail scope is requested only when user selects Email
     const provider = new GoogleAuthProvider();
@@ -168,35 +210,29 @@ export const realAuthService: IAuthService = {
 
     if (options?.useRedirect) {
       await signInWithRedirect(auth, provider);
-      // Navigation leaves the page on redirect
-      throw new AuthFlowError('CANCELLED', 'Redirecting to Google sign-in...');
+      throw new AuthFlowError('REDIRECTING', 'Redirecting to Google sign-in...');
     }
 
     try {
       const result = await signInWithPopup(auth, provider);
       return mapFirebaseUser(result.user, false);
     } catch (err) {
-      const mapped = mapFirebaseAuthError(err);
-      if (mapped.code === 'POPUP_BLOCKED' && isMobileBrowser()) {
+      if (shouldFallbackToRedirect(err)) {
         await signInWithRedirect(auth, provider);
+        throw new AuthFlowError('REDIRECTING', 'Redirecting to Google sign-in...');
       }
-      throw mapped;
+      throw mapFirebaseAuthError(err);
     }
   },
 
   async signOut(): Promise<void> {
-    if (!isFirebaseBrowserConfigured()) {
-      return mockAuthService.signOut();
-    }
+    if (isUseMocksEnabled() || !isFirebaseBrowserConfigured()) return;
     const auth = getClientAuth();
     if (!auth) return;
     await firebaseSignOut(auth);
   },
 
   async disconnectGmail(): Promise<void> {
-    if (!isFirebaseBrowserConfigured()) {
-      return mockAuthService.disconnectGmail();
-    }
     // Token lives in Zustand memory only; clearing it in store disconnects Gmail locally.
   },
 
@@ -204,13 +240,7 @@ export const realAuthService: IAuthService = {
     connected: boolean;
     accessToken: string | null;
   }> {
-    if (!isFirebaseBrowserConfigured()) {
-      return mockAuthService.connectGmail(options);
-    }
-    const auth = getClientAuth();
-    if (!auth) {
-      return mockAuthService.connectGmail(options);
-    }
+    const auth = requireRealClientAuth();
 
     const currentUser = auth.currentUser;
     if (!currentUser) {
@@ -220,7 +250,7 @@ export const realAuthService: IAuthService = {
     const provider = new GoogleAuthProvider();
     provider.addScope(GMAIL_COMPOSE_SCOPE);
     provider.setCustomParameters({
-      prompt: 'consent',
+      prompt: 'select_account consent',
       include_granted_scopes: 'true',
       ...(currentUser.email ? { login_hint: currentUser.email } : {}),
     });
@@ -252,10 +282,11 @@ export const realAuthService: IAuthService = {
       return { connected: true, accessToken };
     } catch (err) {
       if (err instanceof AuthFlowError) throw err;
-      const mapped = mapFirebaseAuthError(err);
-      if (mapped.code === 'POPUP_BLOCKED' && isMobileBrowser()) {
+      if (shouldFallbackToRedirect(err)) {
         await reauthenticateWithRedirect(currentUser, provider);
+        return { connected: false, accessToken: null };
       }
+      const mapped = mapFirebaseAuthError(err);
       if (mapped.code === 'CANCELLED') {
         throw new AuthFlowError(
           'GMAIL_SCOPE_REFUSED',

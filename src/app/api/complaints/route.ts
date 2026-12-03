@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { checkHazardInText } from '@/lib/hazard';
 import { recordAuditEvent } from '@/lib/server/audit';
 import { requireAuth } from '@/lib/server/auth';
+import { getMissingFirebaseAdminVars } from '@/lib/server/env';
 import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { maskConsumerRef } from '@/lib/server/mask';
@@ -82,7 +83,13 @@ export async function GET(request: Request) {
 
     const db = getAdminDb();
     if (!db) {
-      throw new ApiError(503, 'NOT_CONFIGURED', 'Firestore is not configured.');
+      const missing = getMissingFirebaseAdminVars();
+      throw new ApiError(
+        503,
+        'NOT_CONFIGURED',
+        `Firestore is not configured. Missing: ${missing.join(', ')}`,
+        missing
+      );
     }
 
     const snapshot = await db
@@ -145,7 +152,13 @@ export async function POST(request: Request) {
 
     const db = getAdminDb();
     if (!db) {
-      throw new ApiError(503, 'NOT_CONFIGURED', 'Firestore is not configured.');
+      const missing = getMissingFirebaseAdminVars();
+      throw new ApiError(
+        503,
+        'NOT_CONFIGURED',
+        `Firestore is not configured. Missing: ${missing.join(', ')}`,
+        missing
+      );
     }
 
     // Deterministic server-side hazard re-verification

@@ -1,17 +1,26 @@
 import crypto from 'node:crypto';
 import type { ChannelId } from '@/config/directory';
+import { getMissingFirebaseAdminVars } from './env';
 import { ApiError } from './errors';
 import { getAdminDb } from './firebaseAdmin';
 
 const APPROVAL_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
-// Ephemeral random fallback generated per-process if APPROVAL_SECRET is unset during local dev/mock build
+// Ephemeral random fallback generated per-process only during local dev if APPROVAL_SECRET is unset
 let runtimeFallbackSecret: Buffer | null = null;
 
 function getApprovalSecret(): Buffer {
   const raw = process.env.APPROVAL_SECRET?.trim();
   if (raw && raw.length >= 16) {
     return Buffer.from(raw, 'utf8');
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new ApiError(
+      503,
+      'NOT_CONFIGURED',
+      'Server approval signing is not configured. Missing: APPROVAL_SECRET',
+      ['APPROVAL_SECRET']
+    );
   }
   if (!runtimeFallbackSecret) {
     runtimeFallbackSecret = crypto.randomBytes(32);
@@ -90,7 +99,13 @@ export async function issueApprovalToken(params: {
 }): Promise<{ approvalToken: string; approvalId: string; expiresAt: string }> {
   const db = getAdminDb();
   if (!db) {
-    throw new ApiError(503, 'NOT_CONFIGURED', 'Firestore is not configured on the server.');
+    const missing = getMissingFirebaseAdminVars();
+    throw new ApiError(
+      503,
+      'NOT_CONFIGURED',
+      `Firestore is not configured on the server. Missing: ${missing.join(', ')}`,
+      missing
+    );
   }
 
   const approvalId = `apr_${crypto.randomUUID()}`;
@@ -154,7 +169,13 @@ export async function consumeApprovalToken(params: {
 
   const db = getAdminDb();
   if (!db) {
-    throw new ApiError(503, 'NOT_CONFIGURED', 'Firestore is not configured on the server.');
+    const missing = getMissingFirebaseAdminVars();
+    throw new ApiError(
+      503,
+      'NOT_CONFIGURED',
+      `Firestore is not configured on the server. Missing: ${missing.join(', ')}`,
+      missing
+    );
   }
 
   const docRef = db.collection('approvals').doc(claims.id);

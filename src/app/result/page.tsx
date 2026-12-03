@@ -25,6 +25,7 @@ export default function ResultPage() {
 
   const user = useAwazStore((s) => s.user);
   const authInitialized = useAwazStore((s) => s.authInitialized);
+  const useMocks = useAwazStore((s) => s.useMocks);
   const language = useAwazStore((s) => s.language);
   const reduceMotion = useAwazStore((s) => s.reduceMotion);
   const latestResultRecord = useAwazStore((s) => s.latestResultRecord);
@@ -42,7 +43,7 @@ export default function ResultPage() {
   const [inlineError, setInlineError] = useState<string | null>(null);
 
   const t = getDictionary(language);
-  const guestBlocked = isFirebaseBrowserConfigured() && authInitialized && !user;
+  const guestBlocked = !useMocks && isFirebaseBrowserConfigured() && authInitialized && !user;
 
   if (guestBlocked) {
     return (

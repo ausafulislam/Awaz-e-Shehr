@@ -44,6 +44,7 @@ function getCategoryIcon(category: ComplaintCategory) {
 export default function ComplaintsPage() {
   const user = useAwazStore((s) => s.user);
   const authInitialized = useAwazStore((s) => s.authInitialized);
+  const useMocks = useAwazStore((s) => s.useMocks);
   const language = useAwazStore((s) => s.language);
   const complaints = useAwazStore((s) => s.complaints);
   const complaintsLoading = useAwazStore((s) => s.complaintsLoading);
@@ -60,7 +61,7 @@ export default function ComplaintsPage() {
 
   const t = getDictionary(language);
   const firebaseConfigured = isFirebaseBrowserConfigured();
-  const guestBlocked = firebaseConfigured && authInitialized && !user;
+  const guestBlocked = !useMocks && firebaseConfigured && authInitialized && !user;
 
   useEffect(() => {
     if (!guestBlocked && complaints.length === 0) {

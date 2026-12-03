@@ -6,6 +6,7 @@ import { consumeApprovalToken } from '@/lib/server/approval';
 import { recordAuditEvent } from '@/lib/server/audit';
 import { requireAuth } from '@/lib/server/auth';
 import { getServerDirectoryDestination } from '@/lib/server/directory';
+import { getMissingFirebaseAdminVars } from '@/lib/server/env';
 import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { maskConsumerRef } from '@/lib/server/mask';
@@ -137,7 +138,13 @@ export async function POST(request: Request) {
 
     const db = getAdminDb();
     if (!db) {
-      throw new ApiError(503, 'NOT_CONFIGURED', 'Firestore is not configured on the server.');
+      const missing = getMissingFirebaseAdminVars();
+      throw new ApiError(
+        503,
+        'NOT_CONFIGURED',
+        `Firestore is not configured on the server. Missing: ${missing.join(', ')}`,
+        missing
+      );
     }
 
     if (parsed.mode === 'send') {

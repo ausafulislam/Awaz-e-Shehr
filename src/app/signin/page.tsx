@@ -16,7 +16,9 @@ function SignInContent() {
 
   const language = useAwazStore((s) => s.language);
   const user = useAwazStore((s) => s.user);
-  const signInDemo = useAwazStore((s) => s.signInDemo);
+  const useMocks = useAwazStore((s) => s.useMocks);
+  const firebaseConfigError = useAwazStore((s) => s.firebaseConfigError);
+  const signInWithGoogle = useAwazStore((s) => s.signInWithGoogle);
   const setConsentModalOpen = useAwazStore((s) => s.setConsentModalOpen);
   const setTextMode = useAwazStore((s) => s.setTextMode);
   const addToast = useAwazStore((s) => s.addToast);
@@ -43,14 +45,20 @@ function SignInContent() {
       setTextMode(false);
       setConsentModalOpen(true);
       router.replace('/');
+    } else if (nextIntent === 'diagnostics') {
+      router.replace('/diagnostics');
     }
   }, [user, nextIntent, router, setConsentModalOpen, setTextMode]);
 
   const handleGoogleSignIn = async (useRedirect = false) => {
+    if (!useMocks && firebaseConfigError) {
+      setAuthError({ code: 'CONFIG_MISSING', message: firebaseConfigError });
+      return;
+    }
     setAuthError(null);
     setLoading(true);
     try {
-      const profile = await signInDemo({ useRedirect });
+      const profile = await signInWithGoogle({ useRedirect });
       addToast({
         type: 'success',
         title: `Signed in as ${profile.displayName}`,
@@ -64,24 +72,31 @@ function SignInContent() {
         setTextMode(false);
         setConsentModalOpen(true);
         router.push('/');
+      } else if (nextIntent === 'diagnostics') {
+        router.push('/diagnostics');
       } else {
         router.push('/');
       }
+      setLoading(false);
     } catch (err) {
       if (err instanceof AuthFlowError) {
+        if (err.code === 'REDIRECTING') {
+          return;
+        }
         setAuthError({ code: err.code, message: err.message });
       } else {
         setAuthError({ code: 'CANCELLED', message: t.signin.cancelledError });
       }
-    } finally {
       setLoading(false);
     }
   };
 
+  const configBlocked = !useMocks && Boolean(firebaseConfigError);
+
   return (
     <main className="w-[92%] max-w-4xl mx-auto py-10 sm:py-16 flex-1 flex flex-col items-center justify-center gap-8">
       <div className="text-center flex flex-col items-center gap-3 max-w-2xl">
-        <h1 className="font-heading text-3xl sm:text-5xl font-light text-white tracking-tight">
+        <h1 className="font-heading text-3xl sm:text-5xl font-light text-white">
           {t.signin.title}
         </h1>
         <p className="text-base sm:text-lg text-secondary-text">
@@ -91,6 +106,19 @@ function SignInContent() {
 
       {/* Main Auth Card */}
       <div className="w-full max-w-xl rounded-[28px] bg-surface border border-white/[0.08] p-6 sm:p-8 flex flex-col gap-6 shadow-2xl">
+        {configBlocked && firebaseConfigError && (
+          <div
+            role="alert"
+            className="rounded-2xl bg-emergency/15 border border-emergency p-4 flex items-start gap-3"
+          >
+            <AlertCircle className="w-5 h-5 text-emergency shrink-0 mt-0.5" />
+            <div className="text-sm text-white">
+              <p className="font-semibold text-emergency">Configuration Required</p>
+              <p className="text-xs text-white/90 mt-1">{firebaseConfigError}</p>
+            </div>
+          </div>
+        )}
+
         {authError && (
           <div
             role="alert"
@@ -100,7 +128,9 @@ function SignInContent() {
               <AlertCircle className="w-5 h-5 text-emergency shrink-0 mt-0.5" />
               <div className="text-sm text-white">
                 <p className="font-medium">
-                  {authError.code === 'POPUP_BLOCKED'
+                  {authError.code === 'CONFIG_MISSING'
+                    ? 'Firebase is not configured'
+                    : authError.code === 'POPUP_BLOCKED'
                     ? 'Sign-in popup was blocked'
                     : authError.code === 'SESSION_EXPIRED'
                     ? 'Session expired'
@@ -126,10 +156,10 @@ function SignInContent() {
 
         <motion.button
           type="button"
-          disabled={loading}
+          disabled={loading || configBlocked}
           whileTap={{ scale: 0.97 }}
           onClick={() => handleGoogleSignIn(false)}
-          className="min-h-[54px] w-full px-6 py-3.5 rounded-full bg-white hover:bg-white/90 text-on-primary font-semibold text-base inline-flex items-center justify-center gap-3 transition-shadow hover:shadow-[0_0_24px_rgba(255,255,255,0.2)] disabled:opacity-60 cursor-pointer"
+          className="min-h-[54px] w-full px-6 py-3.5 rounded-full bg-white hover:bg-white/90 text-on-primary font-semibold text-base inline-flex items-center justify-center gap-3 transition-shadow hover:shadow-[0_0_24px_rgba(255,255,255,0.2)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
         >
           <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
             <path

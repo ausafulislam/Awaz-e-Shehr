@@ -1,38 +1,35 @@
 'use client';
 
-import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
+import { getFirebaseConfigErrorMessage, isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
 import { useAwazStore } from '@/store/useAwazStore';
 import type { ComplaintRecord, ComplaintStatusLabel } from '@/types/awaz';
 import { ApiClientError, apiFetch } from './apiClient';
 import type { IGmailService } from './interfaces';
-import { mockGmailService } from './mockGmailService';
+
+function assertConfigured() {
+  if (!isFirebaseBrowserConfigured()) {
+    throw new ApiClientError(
+      503,
+      'NOT_CONFIGURED',
+      getFirebaseConfigErrorMessage() || 'Firebase is not configured.'
+    );
+  }
+}
 
 export const realGmailService: IGmailService = {
   async issueApproval({ channelId, subject, body }) {
-    if (!isFirebaseBrowserConfigured() || useAwazStore.getState().usingMockFallback) {
-      return mockGmailService.issueApproval({ channelId, subject, body });
-    }
-    try {
-      return await apiFetch<{ approvalToken: string; approvalId: string; expiresAt: string }>(
-        '/api/approval',
-        {
-          method: 'POST',
-          body: JSON.stringify({ channelId, subject, body }),
-        }
-      );
-    } catch (err) {
-      if (err instanceof ApiClientError && err.code === 'NOT_CONFIGURED') {
-        useAwazStore.getState().setUsingMockFallback(true);
-        return mockGmailService.issueApproval({ channelId, subject, body });
+    assertConfigured();
+    return await apiFetch<{ approvalToken: string; approvalId: string; expiresAt: string }>(
+      '/api/approval',
+      {
+        method: 'POST',
+        body: JSON.stringify({ channelId, subject, body }),
       }
-      throw err;
-    }
+    );
   },
 
   async createDraft({ channelId, subject, body, complaintId, complaintPayload }) {
-    if (!isFirebaseBrowserConfigured() || useAwazStore.getState().usingMockFallback) {
-      return mockGmailService.createDraft({ channelId, subject, body });
-    }
+    assertConfigured();
     const gmailToken = useAwazStore.getState().gmailAccessToken;
     if (!gmailToken) {
       throw new ApiClientError(
@@ -42,39 +39,28 @@ export const realGmailService: IGmailService = {
       );
     }
 
-    try {
-      const res = await apiFetch<{
-        draftId: string;
-        status: ComplaintStatusLabel;
-        complaint?: ComplaintRecord;
-      }>('/api/gmail/send', {
-        method: 'POST',
-        headers: {
-          'X-Gmail-Token': gmailToken,
-        },
-        body: JSON.stringify({
-          channelId,
-          subject,
-          body,
-          mode: 'draft',
-          ...(complaintId ? { complaintId } : {}),
-          ...(complaintPayload ? { complaintPayload } : {}),
-        }),
-      });
-      return res;
-    } catch (err) {
-      if (err instanceof ApiClientError && err.code === 'NOT_CONFIGURED') {
-        useAwazStore.getState().setUsingMockFallback(true);
-        return mockGmailService.createDraft({ channelId, subject, body });
-      }
-      throw err;
-    }
+    return await apiFetch<{
+      draftId: string;
+      status: ComplaintStatusLabel;
+      complaint?: ComplaintRecord;
+    }>('/api/gmail/send', {
+      method: 'POST',
+      headers: {
+        'X-Gmail-Token': gmailToken,
+      },
+      body: JSON.stringify({
+        channelId,
+        subject,
+        body,
+        mode: 'draft',
+        ...(complaintId ? { complaintId } : {}),
+        ...(complaintPayload ? { complaintPayload } : {}),
+      }),
+    });
   },
 
   async sendEmail({ channelId, subject, body, approvalToken, complaintId, complaintPayload }) {
-    if (!isFirebaseBrowserConfigured() || useAwazStore.getState().usingMockFallback) {
-      return mockGmailService.sendEmail({ channelId, subject, body, approvalToken });
-    }
+    assertConfigured();
     const gmailToken = useAwazStore.getState().gmailAccessToken;
     if (!gmailToken) {
       throw new ApiClientError(
@@ -84,33 +70,24 @@ export const realGmailService: IGmailService = {
       );
     }
 
-    try {
-      const res = await apiFetch<{
-        messageId: string;
-        status: ComplaintStatusLabel;
-        complaint?: ComplaintRecord;
-      }>('/api/gmail/send', {
-        method: 'POST',
-        headers: {
-          'X-Gmail-Token': gmailToken,
-        },
-        body: JSON.stringify({
-          channelId,
-          subject,
-          body,
-          approvalToken,
-          mode: 'send',
-          ...(complaintId ? { complaintId } : {}),
-          ...(complaintPayload ? { complaintPayload } : {}),
-        }),
-      });
-      return res;
-    } catch (err) {
-      if (err instanceof ApiClientError && err.code === 'NOT_CONFIGURED') {
-        useAwazStore.getState().setUsingMockFallback(true);
-        return mockGmailService.sendEmail({ channelId, subject, body, approvalToken });
-      }
-      throw err;
-    }
+    return await apiFetch<{
+      messageId: string;
+      status: ComplaintStatusLabel;
+      complaint?: ComplaintRecord;
+    }>('/api/gmail/send', {
+      method: 'POST',
+      headers: {
+        'X-Gmail-Token': gmailToken,
+      },
+      body: JSON.stringify({
+        channelId,
+        subject,
+        body,
+        approvalToken,
+        mode: 'send',
+        ...(complaintId ? { complaintId } : {}),
+        ...(complaintPayload ? { complaintPayload } : {}),
+      }),
+    });
   },
 };

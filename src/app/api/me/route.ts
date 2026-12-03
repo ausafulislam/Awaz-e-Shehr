@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { recordAuditEvent } from '@/lib/server/audit';
 import { requireAuth } from '@/lib/server/auth';
+import { getMissingFirebaseAdminVars } from '@/lib/server/env';
 import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { requireAllowedOrigin } from '@/lib/server/origin';
@@ -47,7 +48,15 @@ export async function DELETE(request: Request) {
     });
 
     const db = getAdminDb();
-    if (!db) throw new ApiError(503, 'NOT_CONFIGURED', 'Firestore is not configured.');
+    if (!db) {
+      const missing = getMissingFirebaseAdminVars();
+      throw new ApiError(
+        503,
+        'NOT_CONFIGURED',
+        `Firestore is not configured. Missing: ${missing.join(', ')}`,
+        missing
+      );
+    }
 
     await deleteCollectionByUid('complaints', uid);
     await deleteCollectionByUid('consents', uid);

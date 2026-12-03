@@ -6,7 +6,12 @@ import {
   complaintsService,
   directoryService,
 } from '@/services';
-import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
+import {
+  getFirebaseConfigErrorMessage,
+  isDemoModeEnabled,
+  isFirebaseBrowserConfigured,
+  isUseMocksEnabled,
+} from '@/lib/firebaseClient';
 import type {
   ChannelChoice,
   ComplaintFields,
@@ -43,7 +48,8 @@ interface AwazStoreState {
   user: UserProfile | null;
   gmailAccessToken: string | null;
   authInitialized: boolean;
-  usingMockFallback: boolean;
+  useMocks: boolean;
+  firebaseConfigError: string | null;
   consentAccepted: boolean;
   saveTranscriptOptIn: boolean;
   demoMode: boolean;
@@ -94,8 +100,8 @@ interface AwazStoreState {
   setReduceMotion: (val: boolean) => void;
   setUserSession: (user: UserProfile | null, gmailAccessToken?: string | null) => void;
   setAuthInitialized: (ready: boolean) => void;
-  setUsingMockFallback: (usingMock: boolean) => void;
-  signInDemo: (options?: { useRedirect?: boolean }) => Promise<UserProfile>;
+  setFirebaseConfigError: (err: string | null) => void;
+  signInWithGoogle: (options?: { useRedirect?: boolean }) => Promise<UserProfile>;
   signOut: () => Promise<void>;
   disconnectGmail: () => Promise<void>;
   connectGmail: (options?: { useRedirect?: boolean }) => Promise<boolean>;
@@ -158,10 +164,11 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
   user: null,
   gmailAccessToken: null,
   authInitialized: false,
-  usingMockFallback: !isFirebaseBrowserConfigured(),
+  useMocks: isUseMocksEnabled(),
+  firebaseConfigError: getFirebaseConfigErrorMessage(),
   consentAccepted: false,
   saveTranscriptOptIn: false,
-  demoMode: process.env.NEXT_PUBLIC_DEMO_MODE !== 'false',
+  demoMode: isDemoModeEnabled(),
 
   language: 'en',
   reduceMotion: false,
@@ -201,7 +208,7 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
   setLanguage: (language) => set({ language }),
   setReduceMotion: (reduceMotion) => set({ reduceMotion }),
   setAuthInitialized: (authInitialized) => set({ authInitialized }),
-  setUsingMockFallback: (usingMockFallback) => set({ usingMockFallback }),
+  setFirebaseConfigError: (firebaseConfigError) => set({ firebaseConfigError }),
 
   setUserSession: (user, gmailAccessToken) =>
     set((state) => ({
@@ -221,7 +228,7 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
           : null,
     })),
 
-  signInDemo: async (options) => {
+  signInWithGoogle: async (options) => {
     const profile = await authService.signInWithGoogle(options);
     set({
       user: profile,
@@ -389,22 +396,38 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
 
   loadComplaints: async () => {
     const currentUser = get().user;
-    if (!currentUser && isFirebaseBrowserConfigured()) {
+    const mocksEnabled = isUseMocksEnabled();
+    if (!mocksEnabled && (!currentUser || !isFirebaseBrowserConfigured())) {
       set({ complaints: [], complaintsLoading: false });
       return;
     }
-    const uid = currentUser?.uid || 'demo-user-karachi-01';
+    const uid = currentUser?.uid || (mocksEnabled ? 'demo-user-karachi-01' : '');
+    if (!uid) {
+      set({ complaints: [], complaintsLoading: false });
+      return;
+    }
     set({ complaintsLoading: true });
     try {
       const items = await complaintsService.listComplaints(uid);
       set({ complaints: items, complaintsLoading: false });
-    } catch {
+    } catch (err) {
       set({ complaintsLoading: false });
+      if (!mocksEnabled && err instanceof Error) {
+        get().addToast({
+          type: 'error',
+          title: 'Could not load complaints',
+          description: err.message,
+        });
+      }
     }
   },
 
   saveNewComplaint: async (payload) => {
-    const uid = get().user?.uid || 'demo-user-karachi-01';
+    const mocksEnabled = isUseMocksEnabled();
+    const uid = get().user?.uid || (mocksEnabled ? 'demo-user-karachi-01' : '');
+    if (!uid) {
+      throw new Error('Please sign in with Google to save complaints.');
+    }
     const created = await complaintsService.saveComplaint({ ...payload, uid });
     set((state) => ({
       complaints: [created, ...state.complaints],
@@ -434,7 +457,11 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
   },
 
   deleteAllUserData: async () => {
-    const uid = get().user?.uid || 'demo-user-karachi-01';
+    const mocksEnabled = isUseMocksEnabled();
+    const uid = get().user?.uid || (mocksEnabled ? 'demo-user-karachi-01' : '');
+    if (!uid) {
+      throw new Error('Please sign in with Google first.');
+    }
     await complaintsService.deleteAllForUser(uid);
     set({
       complaints: [],

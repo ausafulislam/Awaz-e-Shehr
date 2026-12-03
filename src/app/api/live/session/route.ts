@@ -3,7 +3,7 @@ import { Modality } from '@google/genai';
 import { AWAZ_SYSTEM_INSTRUCTION, AWAZ_TOOL_DECLARATIONS } from '@/lib/agent/prompt';
 import { recordAuditEvent } from '@/lib/server/audit';
 import { requireAuth } from '@/lib/server/auth';
-import { getGeminiLiveModels, isGeminiConfigured } from '@/lib/server/env';
+import { getGeminiLiveModels, getMissingGeminiVars, isGeminiConfigured } from '@/lib/server/env';
 import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
 import { getGeminiAlphaServerClient } from '@/lib/server/gemini';
 import { requireAllowedOrigin } from '@/lib/server/origin';
@@ -39,16 +39,24 @@ export async function POST(request: Request) {
     });
 
     if (!isGeminiConfigured()) {
+      const missing = getMissingGeminiVars();
       throw new ApiError(
         503,
         'NOT_CONFIGURED',
-        'Gemini API key is not configured on the server.'
+        `Gemini is not configured on the server. Missing: ${missing.join(', ')}`,
+        missing
       );
     }
 
     const ai = getGeminiAlphaServerClient();
     if (!ai) {
-      throw new ApiError(503, 'NOT_CONFIGURED', 'Gemini server client unavailable.');
+      const missing = getMissingGeminiVars();
+      throw new ApiError(
+        503,
+        'NOT_CONFIGURED',
+        `Gemini server client unavailable. Missing: ${missing.join(', ')}`,
+        missing
+      );
     }
 
     const { primary, fallback } = getGeminiLiveModels();

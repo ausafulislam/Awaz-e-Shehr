@@ -32,7 +32,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const setLanguage = useAwazStore((s) => s.setLanguage);
   const reduceMotion = useAwazStore((s) => s.reduceMotion);
   const demoMode = useAwazStore((s) => s.demoMode);
-  const usingMockFallback = useAwazStore((s) => s.usingMockFallback);
+  const useMocks = useAwazStore((s) => s.useMocks);
+  const firebaseConfigError = useAwazStore((s) => s.firebaseConfigError);
   const user = useAwazStore((s) => s.user);
   const signOut = useAwazStore((s) => s.signOut);
   const isOffline = useAwazStore((s) => s.isOffline);
@@ -178,18 +179,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       </AnimatePresence>
 
-      {/* Demo Mode Banner */}
-      {demoMode && !isVoiceRoute && (
+      {/* MOCK MODE Banner (only when NEXT_PUBLIC_USE_MOCKS === "true") */}
+      {useMocks && (
+        <div
+          role="status"
+          className="relative z-40 w-full bg-lavender text-on-lavender px-4 py-2 text-center text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 border-b border-black/15"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>
+            MOCK MODE — Using local simulated auth, AI, and sample data (NEXT_PUBLIC_USE_MOCKS=true)
+          </span>
+        </div>
+      )}
+
+      {/* Firebase Config Error Banner (when mock mode is off and Firebase config is incomplete) */}
+      {!useMocks && firebaseConfigError && (
+        <div
+          role="alert"
+          className="relative z-40 w-full bg-emergency text-on-emergency px-4 py-2.5 text-center text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 border-b border-black/15"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{firebaseConfigError}</span>
+        </div>
+      )}
+
+      {/* Demo Mode Banner (appears on every screen when NEXT_PUBLIC_DEMO_MODE === "true") */}
+      {demoMode && (
         <div className="relative z-30 w-full bg-surface border-b border-white/[0.08] px-3 sm:px-4 py-2 text-xs text-secondary-text">
           <div className="w-[92%] max-w-[1340px] mx-auto flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="inline-block w-2 h-2 rounded-full bg-primary shrink-0" />
               <span className="leading-snug">{t.demoBanner}</span>
-              {usingMockFallback && process.env.NODE_ENV !== 'production' && (
-                <span className="hidden md:inline-flex px-2 py-0.5 rounded-full bg-lavender/15 border border-lavender/35 text-lavender text-[10px] font-medium">
-                  Mock fallback
-                </span>
-              )}
             </div>
             <button
               type="button"
@@ -481,11 +501,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <span>{t.settings.demoModeTitle}</span>
                     </div>
                     <p>{t.demoBanner}</p>
-                    {usingMockFallback && process.env.NODE_ENV !== 'production' && (
-                      <p className="text-lavender">
-                        Dev mock fallback active (env keys not configured).
-                      </p>
-                    )}
                   </div>
                 )}
               </div>

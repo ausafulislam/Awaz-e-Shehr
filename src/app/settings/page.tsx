@@ -26,7 +26,9 @@ export default function SettingsPage() {
   const reduceMotion = useAwazStore((s) => s.reduceMotion);
   const setReduceMotion = useAwazStore((s) => s.setReduceMotion);
   const user = useAwazStore((s) => s.user);
-  const signInDemo = useAwazStore((s) => s.signInDemo);
+  const useMocks = useAwazStore((s) => s.useMocks);
+  const firebaseConfigError = useAwazStore((s) => s.firebaseConfigError);
+  const signInWithGoogle = useAwazStore((s) => s.signInWithGoogle);
   const disconnectGmail = useAwazStore((s) => s.disconnectGmail);
   const connectGmail = useAwazStore((s) => s.connectGmail);
   const signOut = useAwazStore((s) => s.signOut);
@@ -46,13 +48,21 @@ export default function SettingsPage() {
   const t = getDictionary(language);
 
   const handleConnectGoogle = async (useRedirect = false) => {
+    if (!useMocks && firebaseConfigError) {
+      setInlineError({ message: firebaseConfigError });
+      return;
+    }
     setInlineError(null);
     setAuthBusy(true);
     try {
-      const profile = await signInDemo({ useRedirect });
+      const profile = await signInWithGoogle({ useRedirect });
       addToast({ type: 'success', title: `Signed in as ${profile.displayName}` });
+      setAuthBusy(false);
     } catch (err) {
       if (err instanceof AuthFlowError) {
+        if (err.code === 'REDIRECTING') {
+          return;
+        }
         setInlineError({
           message: err.message,
           showRedirectRetry: err.code === 'POPUP_BLOCKED',
@@ -62,7 +72,6 @@ export default function SettingsPage() {
           message: 'Could not complete Google sign-in. Please try again.',
         });
       }
-    } finally {
       setAuthBusy(false);
     }
   };

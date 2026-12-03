@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AWAZ_SYSTEM_INSTRUCTION, AWAZ_TOOL_DECLARATIONS } from '@/lib/agent/prompt';
 import { checkHazardInText, detectUrduScript } from '@/lib/hazard';
 import { requireAuth } from '@/lib/server/auth';
-import { isGeminiConfigured } from '@/lib/server/env';
+import { getMissingGeminiVars, isGeminiConfigured } from '@/lib/server/env';
 import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
 import { getGeminiServerClient } from '@/lib/server/gemini';
 import { requireAllowedOrigin } from '@/lib/server/origin';
@@ -85,12 +85,24 @@ export async function POST(request: Request) {
     }
 
     if (!isGeminiConfigured()) {
-      throw new ApiError(503, 'NOT_CONFIGURED', 'Gemini API key is not configured.');
+      const missing = getMissingGeminiVars();
+      throw new ApiError(
+        503,
+        'NOT_CONFIGURED',
+        `Gemini is not configured. Missing: ${missing.join(', ')}`,
+        missing
+      );
     }
 
     const ai = getGeminiServerClient();
     if (!ai) {
-      throw new ApiError(503, 'NOT_CONFIGURED', 'Gemini client unavailable.');
+      const missing = getMissingGeminiVars();
+      throw new ApiError(
+        503,
+        'NOT_CONFIGURED',
+        `Gemini client unavailable. Missing: ${missing.join(', ')}`,
+        missing
+      );
     }
 
     const contextPrompt = [

@@ -1,5 +1,5 @@
 import { ApiError } from './errors';
-import { isFirebaseAdminConfigured } from './env';
+import { getMissingFirebaseAdminVars, isFirebaseAdminConfigured } from './env';
 import { getAdminAuth } from './firebaseAdmin';
 
 export interface VerifiedUser {
@@ -14,10 +14,12 @@ export interface VerifiedUser {
  */
 export async function requireAuth(request: Request): Promise<VerifiedUser> {
   if (!isFirebaseAdminConfigured()) {
+    const missing = getMissingFirebaseAdminVars();
     throw new ApiError(
       503,
       'NOT_CONFIGURED',
-      'Firebase server authentication is not configured yet.'
+      `Firebase server authentication is not configured. Missing: ${missing.join(', ')}`,
+      missing
     );
   }
 
@@ -29,7 +31,13 @@ export async function requireAuth(request: Request): Promise<VerifiedUser> {
 
   const adminAuth = getAdminAuth();
   if (!adminAuth) {
-    throw new ApiError(503, 'NOT_CONFIGURED', 'Firebase server authentication is unavailable.');
+    const missing = getMissingFirebaseAdminVars();
+    throw new ApiError(
+      503,
+      'NOT_CONFIGURED',
+      `Firebase server authentication is unavailable. Missing: ${missing.join(', ')}`,
+      missing
+    );
   }
 
   try {

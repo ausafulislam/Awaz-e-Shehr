@@ -1,6 +1,6 @@
 'use client';
 
-import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
+import { getFirebaseConfigErrorMessage, isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
 import type { ComplaintFields, ComposedReport, Language } from '@/types/awaz';
 import { ApiClientError, apiFetch } from './apiClient';
 import type { AgentTurnResponse, IAgentService, ScenarioStep } from './interfaces';
@@ -13,20 +13,17 @@ export const realAgentService: IAgentService = {
     language: Language;
   }): Promise<AgentTurnResponse> {
     if (!isFirebaseBrowserConfigured()) {
-      return mockAgentService.processUserInput(params);
+      throw new ApiClientError(
+        503,
+        'NOT_CONFIGURED',
+        getFirebaseConfigErrorMessage() || 'Firebase is not configured.'
+      );
     }
 
-    try {
-      return await apiFetch<AgentTurnResponse>('/api/agent/turn', {
-        method: 'POST',
-        body: JSON.stringify(params),
-      });
-    } catch (err) {
-      if (err instanceof ApiClientError && err.code === 'NOT_CONFIGURED') {
-        return mockAgentService.processUserInput(params);
-      }
-      throw err;
-    }
+    return await apiFetch<AgentTurnResponse>('/api/agent/turn', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
   },
 
   composeReport(fields: ComplaintFields, language?: Language): ComposedReport {

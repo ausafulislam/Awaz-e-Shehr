@@ -57,7 +57,8 @@ export default function ReviewApprovePage() {
   const user = useAwazStore((s) => s.user);
   const authInitialized = useAwazStore((s) => s.authInitialized);
   const gmailAccessToken = useAwazStore((s) => s.gmailAccessToken);
-  const usingMockFallback = useAwazStore((s) => s.usingMockFallback);
+  const useMocks = useAwazStore((s) => s.useMocks);
+  const firebaseConfigError = useAwazStore((s) => s.firebaseConfigError);
   const connectGmail = useAwazStore((s) => s.connectGmail);
   const disconnectGmail = useAwazStore((s) => s.disconnectGmail);
   const fields = useAwazStore((s) => s.fields);
@@ -73,7 +74,7 @@ export default function ReviewApprovePage() {
 
   const t = getDictionary(language);
   const firebaseConfigured = isFirebaseBrowserConfigured();
-  const guestBlocked = firebaseConfigured && authInitialized && !user;
+  const guestBlocked = !useMocks && firebaseConfigured && authInitialized && !user;
 
   const effectiveCategory: ComplaintCategory = fields.category ?? 'power_outage';
   const confidencePct = Math.round((fields.categoryConfidence ?? 0.94) * 100);
@@ -123,7 +124,7 @@ export default function ReviewApprovePage() {
 
   const needsEmail = channelChoice === 'email' || channelChoice === 'both';
   const needsLiveGmailAuth =
-    needsEmail && firebaseConfigured && !usingMockFallback && (!user?.gmailConnected || !gmailAccessToken);
+    needsEmail && !useMocks && (!user?.gmailConnected || !gmailAccessToken);
 
   const buildServerPayload = (overrideChoice?: ChannelChoice) => {
     const choice = overrideChoice ?? channelChoice;
@@ -199,7 +200,12 @@ export default function ReviewApprovePage() {
     try {
       const payload = buildServerPayload();
 
-      if (needsEmail && firebaseConfigured && !usingMockFallback && (!user?.gmailConnected || !gmailAccessToken)) {
+      if (!useMocks && firebaseConfigError) {
+        setActionError({ message: firebaseConfigError });
+        return;
+      }
+
+      if (needsEmail && !useMocks && (!user?.gmailConnected || !gmailAccessToken)) {
         // Request incremental Gmail scope first when saving draft into Gmail
         try {
           const ok = await connectGmail();
@@ -213,6 +219,7 @@ export default function ReviewApprovePage() {
           }
         } catch (err) {
           if (err instanceof AuthFlowError) {
+            if (err.code === 'REDIRECTING') return;
             setActionError({
               message: err.message,
               showGmailConnect: true,
@@ -223,7 +230,7 @@ export default function ReviewApprovePage() {
         }
       }
 
-      if (needsEmail && (!user || user.gmailConnected || useAwazStore.getState().gmailAccessToken)) {
+      if (needsEmail && (useMocks || user?.gmailConnected || useAwazStore.getState().gmailAccessToken)) {
         const draftRes = await gmailService.createDraft({
           channelId: 'ke_email',
           subject: emailSubject,
@@ -283,8 +290,14 @@ export default function ReviewApprovePage() {
     try {
       const payload = buildServerPayload();
 
+      if (!useMocks && firebaseConfigError) {
+        setConfirmModalOpen(false);
+        setActionError({ message: firebaseConfigError });
+        return;
+      }
+
       // Step 1: Ensure incremental Gmail scope is granted if Email is selected
-      if (needsEmail && firebaseConfigured && !usingMockFallback && !useAwazStore.getState().gmailAccessToken) {
+      if (needsEmail && !useMocks && !useAwazStore.getState().gmailAccessToken) {
         try {
           const ok = await connectGmail();
           if (!ok) {
@@ -299,6 +312,7 @@ export default function ReviewApprovePage() {
         } catch (err) {
           setConfirmModalOpen(false);
           if (err instanceof AuthFlowError) {
+            if (err.code === 'REDIRECTING') return;
             setActionError({
               message: err.message,
               showGmailConnect: true,
@@ -377,8 +391,8 @@ export default function ReviewApprovePage() {
         notifyActiveLiveSessionOutcome('WhatsApp opened');
       }
 
-      // Mock fallback: persist locally in mockComplaintsService if server did not return complaint
-      if (!serverComplaint) {
+      // In mock mode only, persist locally in mockComplaintsService if no server complaint returned
+      if (!serverComplaint && useMocks) {
         const finalStatus = statuses[statuses.length - 1];
         await saveNewComplaint({
           ...payload,

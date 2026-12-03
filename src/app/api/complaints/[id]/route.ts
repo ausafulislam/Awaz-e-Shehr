@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { checkHazardInText } from '@/lib/hazard';
 import { recordAuditEvent } from '@/lib/server/audit';
 import { requireAuth } from '@/lib/server/auth';
+import { getMissingFirebaseAdminVars } from '@/lib/server/env';
 import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { requireAllowedOrigin } from '@/lib/server/origin';
@@ -44,7 +45,15 @@ export async function GET(
 
     const { id } = await context.params;
     const db = getAdminDb();
-    if (!db) throw new ApiError(503, 'NOT_CONFIGURED', 'Firestore is not configured.');
+    if (!db) {
+      const missing = getMissingFirebaseAdminVars();
+      throw new ApiError(
+        503,
+        'NOT_CONFIGURED',
+        `Firestore is not configured. Missing: ${missing.join(', ')}`,
+        missing
+      );
+    }
 
     const snap = await db.collection('complaints').doc(id).get();
     if (!snap.exists) throw new ApiError(404, 'NOT_FOUND', 'Complaint record not found.');
@@ -84,7 +93,15 @@ export async function PATCH(
     const body = await parseStrictBody(request, PatchComplaintSchema);
 
     const db = getAdminDb();
-    if (!db) throw new ApiError(503, 'NOT_CONFIGURED', 'Firestore is not configured.');
+    if (!db) {
+      const missing = getMissingFirebaseAdminVars();
+      throw new ApiError(
+        503,
+        'NOT_CONFIGURED',
+        `Firestore is not configured. Missing: ${missing.join(', ')}`,
+        missing
+      );
+    }
 
     const docRef = db.collection('complaints').doc(id);
     const snap = await docRef.get();
@@ -168,7 +185,15 @@ export async function DELETE(
 
     const { id } = await context.params;
     const db = getAdminDb();
-    if (!db) throw new ApiError(503, 'NOT_CONFIGURED', 'Firestore is not configured.');
+    if (!db) {
+      const missing = getMissingFirebaseAdminVars();
+      throw new ApiError(
+        503,
+        'NOT_CONFIGURED',
+        `Firestore is not configured. Missing: ${missing.join(', ')}`,
+        missing
+      );
+    }
 
     const docRef = db.collection('complaints').doc(id);
     const snap = await docRef.get();

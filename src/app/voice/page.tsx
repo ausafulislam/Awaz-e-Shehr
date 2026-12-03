@@ -46,8 +46,8 @@ export default function VoiceAssistantPage() {
 
   const user = useAwazStore((s) => s.user);
   const authInitialized = useAwazStore((s) => s.authInitialized);
-  const usingMockFallback = useAwazStore((s) => s.usingMockFallback);
-  const setUsingMockFallback = useAwazStore((s) => s.setUsingMockFallback);
+  const useMocks = useAwazStore((s) => s.useMocks);
+  const firebaseConfigError = useAwazStore((s) => s.firebaseConfigError);
   const language = useAwazStore((s) => s.language);
   const setLanguage = useAwazStore((s) => s.setLanguage);
   const orbState = useAwazStore((s) => s.orbState);
@@ -92,7 +92,8 @@ export default function VoiceAssistantPage() {
   const t = getDictionary(language);
 
   const firebaseConfigured = isFirebaseBrowserConfigured();
-  const guestBlocked = firebaseConfigured && authInitialized && !user;
+  const configBlocked = !useMocks && Boolean(firebaseConfigError);
+  const guestBlocked = !useMocks && !configBlocked && authInitialized && !user;
 
   // Responsive orb size (320px–1920px)
   useEffect(() => {
@@ -149,9 +150,9 @@ export default function VoiceAssistantPage() {
       liveBootingRef.current ||
       getActiveLiveSession() ||
       scenarioPlaying ||
+      useMocks ||
       !firebaseConfigured ||
-      !user ||
-      usingMockFallback
+      !user
     ) {
       return;
     }
@@ -170,10 +171,14 @@ export default function VoiceAssistantPage() {
       setLiveModeActive(false);
 
       if (err instanceof ApiClientError && err.code === 'NOT_CONFIGURED') {
-        // Server lacks Gemini or Admin credentials — fall back gracefully to Phase 1 mocks
-        setUsingMockFallback(true);
-        setConnectionState('connected');
-        setOrbState(textMode ? 'idle' : 'listening');
+        setServiceUnavailable(true);
+        setConnectionState('unavailable');
+        setOrbState('error');
+        addToast({
+          type: 'error',
+          title: 'Server not configured',
+          description: err.message,
+        });
         return;
       }
 
@@ -229,12 +234,11 @@ export default function VoiceAssistantPage() {
     setOrbState,
     setServiceUnavailable,
     setTextMode,
-    setUsingMockFallback,
     t.system.unavailableDesc,
     t.system.unavailableTitle,
     textMode,
+    useMocks,
     user,
-    usingMockFallback,
   ]);
 
   // Auto-boot Live voice when user arrives at /voice with sessionActive (after MicPermissionModal)
@@ -243,9 +247,9 @@ export default function VoiceAssistantPage() {
       sessionActive &&
       !textMode &&
       !scenarioPlaying &&
+      !useMocks &&
       firebaseConfigured &&
       user &&
-      !usingMockFallback &&
       !getActiveLiveSession() &&
       !liveBootingRef.current
     ) {
@@ -257,13 +261,14 @@ export default function VoiceAssistantPage() {
     sessionActive,
     startRealLiveSession,
     textMode,
+    useMocks,
     user,
-    usingMockFallback,
   ]);
 
-  // Mock / unconfigured fallback telemetry ONLY when Live audio pipeline is not running
+  // Mock mode telemetry ONLY when NEXT_PUBLIC_USE_MOCKS === "true"
   useEffect(() => {
     if (
+      !useMocks ||
       liveModeActive ||
       scenarioPlaying ||
       !sessionActive ||
@@ -277,12 +282,7 @@ export default function VoiceAssistantPage() {
       return;
     }
 
-    if (
-      (usingMockFallback || !firebaseConfigured) &&
-      orbState === 'listening' &&
-      micPermission === 'granted' &&
-      !micSourceRef.current
-    ) {
+    if (orbState === 'listening' && micPermission === 'granted' && !micSourceRef.current) {
       const mic = new MicLevelSource();
       micSourceRef.current = mic;
       const unsub = mic.subscribe((lvl, freq) => {
@@ -299,7 +299,6 @@ export default function VoiceAssistantPage() {
       });
     }
   }, [
-    firebaseConfigured,
     isMuted,
     liveModeActive,
     micPermission,
@@ -311,12 +310,12 @@ export default function VoiceAssistantPage() {
     setMicPermission,
     setTextMode,
     textMode,
-    usingMockFallback,
+    useMocks,
   ]);
 
-  // Simulated speech telemetry ONLY when in mock fallback speaking state (not real Live output)
+  // Simulated speech telemetry ONLY when in mock mode speaking state
   useEffect(() => {
-    if (liveModeActive || scenarioPlaying || orbState !== 'speaking') {
+    if (!useMocks || liveModeActive || scenarioPlaying || orbState !== 'speaking') {
       simSourceRef.current?.stop();
       simSourceRef.current = null;
       return;
@@ -331,9 +330,17 @@ export default function VoiceAssistantPage() {
       sim.stop();
       simSourceRef.current = null;
     };
-  }, [liveModeActive, orbState, scenarioPlaying, setAudioTelemetry]);
+  }, [liveModeActive, orbState, scenarioPlaying, setAudioTelemetry, useMocks]);
 
   const handleToggleMic = async () => {
+    if (configBlocked) {
+      addToast({
+        type: 'error',
+        title: 'Firebase is not configured',
+        description: firebaseConfigError || 'Missing Firebase client configuration.',
+      });
+      return;
+    }
     if (guestBlocked) {
       router.push('/signin?next=voice');
       return;
@@ -368,7 +375,7 @@ export default function VoiceAssistantPage() {
       setSessionActive(true);
       setOrbState('connecting');
 
-      if (firebaseConfigured && user && !usingMockFallback) {
+      if (!useMocks) {
         await startRealLiveSession();
       } else {
         setTimeout(() => {
@@ -638,10 +645,12 @@ export default function VoiceAssistantPage() {
       {/* Main Content Grid: Voice / Chat Centerpiece + Desktop Details Panel */}
       <main className="flex-1 w-[92%] max-w-[1340px] mx-auto py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         <section className="lg:col-span-8 flex flex-col items-center justify-between gap-4 min-h-[60dvh] min-w-0">
-          {/* Dev-only Mock Fallback Notice */}
-          {usingMockFallback && process.env.NODE_ENV !== 'production' && (
-            <div className="px-3.5 py-1.5 rounded-full bg-surface border border-lavender/30 text-[11px] text-lavender">
-              Mock fallback active (configure .env.local for live Gemini & Firebase)
+          {configBlocked && firebaseConfigError && (
+            <div
+              role="alert"
+              className="w-full max-w-xl rounded-[24px] bg-emergency/15 border border-emergency p-4 text-xs sm:text-sm text-white"
+            >
+              {firebaseConfigError}
             </div>
           )}
 

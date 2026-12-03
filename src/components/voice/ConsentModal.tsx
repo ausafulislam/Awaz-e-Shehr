@@ -4,8 +4,12 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, CheckCircle2, Mic, ShieldCheck } from 'lucide-react';
 import { getDictionary } from '@/i18n';
-import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
-import { ApiClientError, apiFetch } from '@/services/apiClient';
+import {
+  getFirebaseConfigErrorMessage,
+  isFirebaseBrowserConfigured,
+  isUseMocksEnabled,
+} from '@/lib/firebaseClient';
+import { apiFetch } from '@/services/apiClient';
 import { useAwazStore } from '@/store/useAwazStore';
 import { ModalShell } from '@/components/ui/ModalShell';
 
@@ -13,8 +17,6 @@ export function ConsentModal() {
   const router = useRouter();
   const language = useAwazStore((s) => s.language);
   const user = useAwazStore((s) => s.user);
-  const usingMockFallback = useAwazStore((s) => s.usingMockFallback);
-  const setUsingMockFallback = useAwazStore((s) => s.setUsingMockFallback);
   const consentModalOpen = useAwazStore((s) => s.consentModalOpen);
   const setConsentModalOpen = useAwazStore((s) => s.setConsentModalOpen);
   const setConsentAccepted = useAwazStore((s) => s.setConsentAccepted);
@@ -29,20 +31,25 @@ export function ConsentModal() {
 
   const handleAgree = async () => {
     setErrorMsg(null);
-    if (isFirebaseBrowserConfigured() && user && !usingMockFallback) {
-      setSaving(true);
-      try {
-        await apiFetch('/api/consents', {
-          method: 'POST',
-          body: JSON.stringify({
-            accepted: true,
-            saveTranscriptOptIn,
-          }),
-        });
-      } catch (err) {
-        if (err instanceof ApiClientError && err.code === 'NOT_CONFIGURED') {
-          setUsingMockFallback(true);
-        } else {
+    const mocksEnabled = isUseMocksEnabled();
+
+    if (!mocksEnabled) {
+      if (!isFirebaseBrowserConfigured()) {
+        setErrorMsg(getFirebaseConfigErrorMessage() || 'Firebase is not configured.');
+        return;
+      }
+      if (user) {
+        setSaving(true);
+        try {
+          await apiFetch('/api/consents', {
+            method: 'POST',
+            body: JSON.stringify({
+              type: 'voice_and_data_intake',
+              version: '2026-01',
+              saveTranscriptOptIn,
+            }),
+          });
+        } catch (err) {
           setErrorMsg(
             err instanceof Error
               ? err.message
@@ -50,9 +57,9 @@ export function ConsentModal() {
           );
           setSaving(false);
           return;
+        } finally {
+          setSaving(false);
         }
-      } finally {
-        setSaving(false);
       }
     }
 
