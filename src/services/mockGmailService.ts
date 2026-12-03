@@ -2,6 +2,19 @@ import { CONTACT_DIRECTORY } from '@/config/directory';
 import type { IGmailService } from './interfaces';
 
 export const mockGmailService: IGmailService = {
+  async issueApproval({ channelId, subject, body }) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (!channelId || !body.trim()) {
+      throw new Error('Invalid approval parameters');
+    }
+    void subject;
+    return {
+      approvalToken: `approved-mock-${Date.now().toString(36)}`,
+      approvalId: `apr-mock-${Date.now().toString(36)}`,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+    };
+  },
+
   async createDraft({ channelId, subject, body }) {
     await new Promise((resolve) => setTimeout(resolve, 450));
     const recipient = CONTACT_DIRECTORY[channelId];

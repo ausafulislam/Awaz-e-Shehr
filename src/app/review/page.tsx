@@ -1,13 +1,16 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
+  AlertCircle,
   ArrowLeft,
   Bolt,
   Check,
   Edit3,
+  Lock,
   Mail,
   MessageCircle,
   Send,
@@ -21,11 +24,16 @@ import {
   gmailService,
   whatsappService,
 } from '@/services';
+import { ApiClientError } from '@/services/apiClient';
+import { AuthFlowError } from '@/services/realAuthService';
+import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
+import { notifyActiveLiveSessionOutcome } from '@/lib/live/activeSessionRef';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { maskConsumerNumber } from '@/lib/hazard';
 import type {
   ChannelChoice,
   ComplaintCategory,
+  ComplaintRecord,
   ComplaintStatusLabel,
   ImpactLevel,
 } from '@/types/awaz';
@@ -47,16 +55,26 @@ export default function ReviewApprovePage() {
 
   const language = useAwazStore((s) => s.language);
   const user = useAwazStore((s) => s.user);
+  const authInitialized = useAwazStore((s) => s.authInitialized);
+  const gmailAccessToken = useAwazStore((s) => s.gmailAccessToken);
+  const usingMockFallback = useAwazStore((s) => s.usingMockFallback);
+  const connectGmail = useAwazStore((s) => s.connectGmail);
+  const disconnectGmail = useAwazStore((s) => s.disconnectGmail);
   const fields = useAwazStore((s) => s.fields);
   const updateFields = useAwazStore((s) => s.updateFields);
+  const transcript = useAwazStore((s) => s.transcript);
+  const saveTranscriptOptIn = useAwazStore((s) => s.saveTranscriptOptIn);
   const channelChoice = useAwazStore((s) => s.channelChoice);
   const setChannelChoice = useAwazStore((s) => s.setChannelChoice);
   const saveNewComplaint = useAwazStore((s) => s.saveNewComplaint);
+  const upsertComplaintResult = useAwazStore((s) => s.upsertComplaintResult);
+  const setLastWhatsappUrl = useAwazStore((s) => s.setLastWhatsappUrl);
   const addToast = useAwazStore((s) => s.addToast);
 
   const t = getDictionary(language);
+  const firebaseConfigured = isFirebaseBrowserConfigured();
+  const guestBlocked = firebaseConfigured && authInitialized && !user;
 
-  // If user enters /review directly without prior conversation, prefill realistic fallback fields or allow editing
   const effectiveCategory: ComplaintCategory = fields.category ?? 'power_outage';
   const confidencePct = Math.round((fields.categoryConfidence ?? 0.94) * 100);
 
@@ -82,6 +100,12 @@ export default function ReviewApprovePage() {
   const [summaryConfirmed, setSummaryConfirmed] = useState(false);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [gmailConnecting, setGmailConnecting] = useState(false);
+  const [actionError, setActionError] = useState<{
+    message: string;
+    showGmailConnect?: boolean;
+    showRedirectConnect?: boolean;
+  } | null>(null);
 
   const emailSubject = editedSubject ?? composed.emailSubject;
   const emailBody = editedBody ?? composed.emailBody;
@@ -97,86 +121,252 @@ export default function ReviewApprovePage() {
       ? whatsappLabel
       : `${emailLabel} & ${whatsappLabel}`;
 
+  const needsEmail = channelChoice === 'email' || channelChoice === 'both';
+  const needsLiveGmailAuth =
+    needsEmail && firebaseConfigured && !usingMockFallback && (!user?.gmailConnected || !gmailAccessToken);
+
+  const buildServerPayload = (overrideChoice?: ChannelChoice) => {
+    const choice = overrideChoice ?? channelChoice;
+    return {
+      category: effectiveCategory,
+      categoryConfidence: fields.categoryConfidence ?? 0.94,
+      area: fields.area || t.voice.notProvided,
+      startedAt: fields.startedAt || t.voice.notProvided,
+      impact: fields.impact ?? 'unknown',
+      consumerNumber: fields.consumerNumber ?? null,
+      consumerRefMasked: maskConsumerNumber(fields.consumerNumber),
+      hazardFlag: fields.hazardDetected,
+      summary:
+        fields.summary ||
+        `${t.voice.categories[effectiveCategory]} — ${fields.area || t.voice.notProvided}`,
+      reportText: choice === 'whatsapp' ? whatsappText : emailBody,
+      emailSubject,
+      channelChoice: choice,
+      channelIds:
+        choice === 'email'
+          ? (['ke_email'] as ('ke_email' | 'ke_whatsapp')[])
+          : choice === 'whatsapp'
+          ? (['ke_whatsapp'] as ('ke_email' | 'ke_whatsapp')[])
+          : (['ke_email', 'ke_whatsapp'] as ('ke_email' | 'ke_whatsapp')[]),
+      ...(saveTranscriptOptIn && transcript.length > 0
+        ? {
+            saveTranscriptOptIn: true,
+            transcript: transcript.map((m) => ({
+              sender: m.sender,
+              text: m.text,
+              isUrdu: m.isUrdu,
+              timestamp: m.timestamp,
+            })),
+          }
+        : {}),
+    };
+  };
+
+  const handleConnectGmail = async (useRedirect = false) => {
+    setGmailConnecting(true);
+    setActionError(null);
+    try {
+      const ok = await connectGmail({ useRedirect });
+      if (ok) {
+        addToast({ type: 'success', title: 'Gmail compose permission connected' });
+      }
+    } catch (err) {
+      if (err instanceof AuthFlowError) {
+        setActionError({
+          message: err.message,
+          showGmailConnect: true,
+          showRedirectConnect: err.code === 'POPUP_BLOCKED',
+        });
+      } else {
+        setActionError({
+          message: 'Could not connect Gmail permission. You can retry or switch to WhatsApp.',
+          showGmailConnect: true,
+        });
+      }
+    } finally {
+      setGmailConnecting(false);
+    }
+  };
+
   const handleSaveDraftOnly = async () => {
+    if (guestBlocked) {
+      router.push('/signin?next=review');
+      return;
+    }
+
+    setActionError(null);
     setSubmitting(true);
     try {
-      const statuses: ComplaintStatusLabel[] = ['Draft created'];
-      let finalStatus: ComplaintStatusLabel = 'Draft created';
+      const payload = buildServerPayload();
 
-      if ((channelChoice === 'email' || channelChoice === 'both') && (!user || user.gmailConnected)) {
+      if (needsEmail && firebaseConfigured && !usingMockFallback && (!user?.gmailConnected || !gmailAccessToken)) {
+        // Request incremental Gmail scope first when saving draft into Gmail
+        try {
+          const ok = await connectGmail();
+          if (!ok) {
+            setActionError({
+              message:
+                'Gmail permission is needed to save a draft in your Gmail. Connect Gmail or switch to WhatsApp / app draft.',
+              showGmailConnect: true,
+            });
+            return;
+          }
+        } catch (err) {
+          if (err instanceof AuthFlowError) {
+            setActionError({
+              message: err.message,
+              showGmailConnect: true,
+              showRedirectConnect: err.code === 'POPUP_BLOCKED',
+            });
+          }
+          return;
+        }
+      }
+
+      if (needsEmail && (!user || user.gmailConnected || useAwazStore.getState().gmailAccessToken)) {
         const draftRes = await gmailService.createDraft({
           channelId: 'ke_email',
           subject: emailSubject,
           body: emailBody,
+          complaintPayload: payload,
         });
-        statuses.push(draftRes.status);
-        finalStatus = draftRes.status;
+
+        if (draftRes.complaint) {
+          upsertComplaintResult(draftRes.complaint);
+        } else {
+          await saveNewComplaint({
+            ...payload,
+            status: draftRes.status,
+            statuses: ['Draft created', draftRes.status],
+          });
+        }
+        addToast({ type: 'success', title: draftRes.status });
+        router.push('/result');
+        return;
       }
 
       await saveNewComplaint({
-        category: effectiveCategory,
-        categoryConfidence: fields.categoryConfidence ?? 0.94,
-        area: fields.area || t.voice.notProvided,
-        startedAt: fields.startedAt || t.voice.notProvided,
-        impact: fields.impact ?? 'unknown',
-        consumerRefMasked: maskConsumerNumber(fields.consumerNumber),
-        hazardFlag: fields.hazardDetected,
-        summary:
-          fields.summary ||
-          `${t.voice.categories[effectiveCategory]} — ${fields.area || t.voice.notProvided}`,
-        reportText: channelChoice === 'whatsapp' ? whatsappText : emailBody,
-        emailSubject,
-        channelChoice,
-        channelIds:
-          channelChoice === 'email'
-            ? ['ke_email']
-            : channelChoice === 'whatsapp'
-            ? ['ke_whatsapp']
-            : ['ke_email', 'ke_whatsapp'],
-        status: finalStatus,
-        statuses,
+        ...payload,
+        status: 'Draft created',
+        statuses: ['Draft created'],
       });
-
-      addToast({ type: 'success', title: finalStatus });
+      addToast({ type: 'success', title: 'Draft created' });
       router.push('/result');
+    } catch (err) {
+      if (err instanceof ApiClientError && err.code === 'GMAIL_REAUTH_REQUIRED') {
+        await disconnectGmail();
+        setActionError({
+          message: err.message,
+          showGmailConnect: true,
+        });
+      } else {
+        setActionError({
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Could not save draft right now. Please try again.',
+        });
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleApprovedSend = async () => {
+    if (guestBlocked) {
+      router.push('/signin?next=review');
+      return;
+    }
+
+    setActionError(null);
     setSubmitting(true);
     try {
-      const approvalToken = `approved-${Date.now().toString(36)}`;
-      const statuses: ComplaintStatusLabel[] = ['Draft created'];
-      let gmailMessageId: string | undefined;
+      const payload = buildServerPayload();
 
-      if (channelChoice === 'email' || channelChoice === 'both') {
-        if (user && !user.gmailConnected) {
-          addToast({
-            type: 'warning',
-            title: 'Gmail is disconnected',
-            description: 'Connect Gmail in Settings or use WhatsApp / Copy Report.',
-          });
-        } else {
-          const emailRes = await gmailService.sendEmail({
-            channelId: 'ke_email',
-            subject: emailSubject,
-            body: emailBody,
-            approvalToken,
-          });
-          gmailMessageId = emailRes.messageId;
-          statuses.push(emailRes.status);
+      // Step 1: Ensure incremental Gmail scope is granted if Email is selected
+      if (needsEmail && firebaseConfigured && !usingMockFallback && !useAwazStore.getState().gmailAccessToken) {
+        try {
+          const ok = await connectGmail();
+          if (!ok) {
+            setConfirmModalOpen(false);
+            setActionError({
+              message:
+                'Gmail compose permission is required to send from your Gmail. You can retry or switch to WhatsApp.',
+              showGmailConnect: true,
+            });
+            return;
+          }
+        } catch (err) {
+          setConfirmModalOpen(false);
+          if (err instanceof AuthFlowError) {
+            setActionError({
+              message: err.message,
+              showGmailConnect: true,
+              showRedirectConnect: err.code === 'POPUP_BLOCKED',
+            });
+          } else {
+            setActionError({
+              message: 'Could not obtain Gmail permission. You can retry or switch to WhatsApp.',
+              showGmailConnect: true,
+            });
+          }
+          return;
         }
       }
 
+      const statuses: ComplaintStatusLabel[] = ['Draft created'];
+      let gmailMessageId: string | undefined;
+      let serverComplaint: ComplaintRecord | undefined;
+      let generatedWaUrl: string | undefined;
+
+      // Step 2: Issue server approval + send Gmail if Email or Both
+      if (channelChoice === 'email' || channelChoice === 'both') {
+        const emailApproval = await gmailService.issueApproval({
+          channelId: 'ke_email',
+          subject: emailSubject,
+          body: emailBody,
+        });
+
+        const emailRes = await gmailService.sendEmail({
+          channelId: 'ke_email',
+          subject: emailSubject,
+          body: emailBody,
+          approvalToken: emailApproval.approvalToken,
+          complaintPayload: payload,
+        });
+        gmailMessageId = emailRes.messageId;
+        statuses.push(emailRes.status);
+        if (emailRes.complaint) {
+          serverComplaint = emailRes.complaint;
+          upsertComplaintResult(emailRes.complaint);
+        }
+        notifyActiveLiveSessionOutcome('Email sent from your Gmail');
+      }
+
+      // Step 3: Issue server approval + get WhatsApp link if WhatsApp or Both
       if (channelChoice === 'whatsapp' || channelChoice === 'both') {
+        const waApproval = await gmailService.issueApproval({
+          channelId: 'ke_whatsapp',
+          subject: '',
+          body: whatsappText,
+        });
+
         const waRes = await whatsappService.openWhatsApp({
           channelId: 'ke_whatsapp',
           text: whatsappText,
+          approvalToken: waApproval.approvalToken,
+          complaintId: serverComplaint?.id,
+          complaintPayload: serverComplaint ? undefined : payload,
         });
+        generatedWaUrl = waRes.url;
+        setLastWhatsappUrl(waRes.url);
         statuses.push(waRes.status);
-        // Open wa.me link cleanly via anchor click simulation or link in result
+
+        if (waRes.complaint) {
+          serverComplaint = waRes.complaint;
+          upsertComplaintResult(waRes.complaint, waRes.url);
+        }
+
         if (typeof window !== 'undefined') {
           const link = document.createElement('a');
           link.href = waRes.url;
@@ -184,47 +374,71 @@ export default function ReviewApprovePage() {
           link.rel = 'noopener noreferrer';
           link.click();
         }
+        notifyActiveLiveSessionOutcome('WhatsApp opened');
       }
 
-      const finalStatus = statuses[statuses.length - 1];
-
-      await saveNewComplaint({
-        category: effectiveCategory,
-        categoryConfidence: fields.categoryConfidence ?? 0.94,
-        area: fields.area || t.voice.notProvided,
-        startedAt: fields.startedAt || t.voice.notProvided,
-        impact: fields.impact ?? 'unknown',
-        consumerRefMasked: maskConsumerNumber(fields.consumerNumber),
-        hazardFlag: fields.hazardDetected,
-        summary:
-          fields.summary ||
-          `${t.voice.categories[effectiveCategory]} — ${fields.area || t.voice.notProvided}`,
-        reportText: channelChoice === 'whatsapp' ? whatsappText : emailBody,
-        emailSubject,
-        channelChoice,
-        channelIds:
-          channelChoice === 'email'
-            ? ['ke_email']
-            : channelChoice === 'whatsapp'
-            ? ['ke_whatsapp']
-            : ['ke_email', 'ke_whatsapp'],
-        status: finalStatus,
-        statuses,
-        gmailMessageId,
-      });
+      // Mock fallback: persist locally in mockComplaintsService if server did not return complaint
+      if (!serverComplaint) {
+        const finalStatus = statuses[statuses.length - 1];
+        await saveNewComplaint({
+          ...payload,
+          status: finalStatus,
+          statuses,
+          gmailMessageId,
+        });
+        if (generatedWaUrl) {
+          setLastWhatsappUrl(generatedWaUrl);
+        }
+      }
 
       setConfirmModalOpen(false);
       router.push('/result');
-    } catch {
-      addToast({
-        type: 'error',
-        title: 'Could not send email',
-        description: 'You can use WhatsApp or copy the report on the next screen.',
-      });
+    } catch (err) {
+      setConfirmModalOpen(false);
+      if (err instanceof ApiClientError && err.code === 'GMAIL_REAUTH_REQUIRED') {
+        await disconnectGmail();
+        setActionError({
+          message: err.message,
+          showGmailConnect: true,
+        });
+      } else {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Could not complete sending. You can retry, use WhatsApp, or copy the report.';
+        setActionError({ message });
+        addToast({
+          type: 'error',
+          title: 'Send failed',
+          description: message,
+        });
+      }
     } finally {
       setSubmitting(false);
     }
   };
+
+  if (guestBlocked) {
+    return (
+      <main className="w-[92%] max-w-md mx-auto py-14">
+        <div className="rounded-[28px] bg-surface border border-white/[0.08] p-6 sm:p-8 flex flex-col items-center text-center gap-5">
+          <div className="w-14 h-14 rounded-full bg-primary/15 border border-primary/35 text-primary flex items-center justify-center">
+            <Lock className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="font-heading text-2xl font-light text-white">{t.signin.title}</h1>
+            <p className="text-sm text-secondary-text mt-2">{t.signin.subtitle}</p>
+          </div>
+          <Link
+            href="/signin?next=review"
+            className="min-h-[48px] w-full px-6 py-3 rounded-full bg-primary text-on-primary text-sm font-semibold inline-flex items-center justify-center"
+          >
+            {t.nav.signIn}
+          </Link>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="w-[92%] max-w-5xl mx-auto py-6 sm:py-10 flex flex-col gap-6">
@@ -251,14 +465,60 @@ export default function ReviewApprovePage() {
         <p className="text-sm sm:text-base text-secondary-text">{t.review.subtitle}</p>
       </div>
 
+      {/* Inline Error Alert (e.g., Gmail scope declined/expired or API failure) */}
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-[24px] bg-emergency/10 border border-emergency/45 p-5 flex flex-col gap-3"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-emergency shrink-0 mt-0.5" />
+            <p className="text-sm text-white leading-relaxed">{actionError.message}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {actionError.showGmailConnect && (
+              <button
+                type="button"
+                disabled={gmailConnecting}
+                onClick={() => handleConnectGmail(false)}
+                className="min-h-[44px] px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {gmailConnecting ? t.orbStates.connecting : 'Connect Gmail'}
+              </button>
+            )}
+            {actionError.showRedirectConnect && (
+              <button
+                type="button"
+                disabled={gmailConnecting}
+                onClick={() => handleConnectGmail(true)}
+                className="min-h-[44px] px-4 py-2 rounded-full bg-surface-2 border border-white/15 text-white text-xs font-medium cursor-pointer"
+              >
+                Continue via Redirect
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setChannelChoice('whatsapp');
+                setPreviewTab('whatsapp');
+                setActionError(null);
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-full bg-surface-2 border border-white/15 text-white text-xs font-medium cursor-pointer"
+            >
+              Switch to WhatsApp
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Summary & Editable Fields Card */}
       <section className="rounded-[24px] bg-surface border border-white/[0.08] divide-y divide-white/[0.08]">
         <div className="p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
+          <div className="flex items-center gap-3.5 min-w-0">
             <span className="w-11 h-11 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
               <Bolt className="w-5 h-5" />
             </span>
-            <div>
+            <div className="min-w-0">
               <span className="text-xs text-secondary-text block">
                 {t.review.summaryCardTitle}
               </span>
@@ -276,34 +536,38 @@ export default function ReviewApprovePage() {
           <button
             type="button"
             onClick={() => setEditingFields((v) => !v)}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-xs font-medium text-white cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-xs font-medium text-white cursor-pointer"
           >
-            {editingFields ? <Check className="w-3.5 h-3.5 text-primary" /> : <Edit3 className="w-3.5 h-3.5 text-lavender" />}
+            {editingFields ? (
+              <Check className="w-3.5 h-3.5 text-primary" />
+            ) : (
+              <Edit3 className="w-3.5 h-3.5 text-lavender" />
+            )}
             <span>{editingFields ? t.voice.save : t.review.editFields}</span>
           </button>
         </div>
 
         {!editingFields ? (
           <div className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
+            <div className="min-w-0">
               <span className="text-xs text-secondary-text block">{t.voice.fields.area}</span>
-              <span className="text-sm font-medium text-white mt-1 block">
+              <span className="text-sm font-medium text-white mt-1 block break-words">
                 {fields.area || t.voice.notProvided}
               </span>
             </div>
-            <div>
+            <div className="min-w-0">
               <span className="text-xs text-secondary-text block">{t.voice.fields.started}</span>
-              <span className="text-sm font-medium text-white mt-1 block">
+              <span className="text-sm font-medium text-white mt-1 block break-words">
                 {fields.startedAt || t.voice.notProvided}
               </span>
             </div>
-            <div>
+            <div className="min-w-0">
               <span className="text-xs text-secondary-text block">{t.voice.fields.impact}</span>
               <span className="text-sm font-medium text-white mt-1 block">
                 {fields.impact ? t.voice.impacts[fields.impact] : t.voice.notProvided}
               </span>
             </div>
-            <div>
+            <div className="min-w-0">
               <span className="text-xs text-secondary-text block">
                 {t.voice.fields.consumerNumber}
               </span>
@@ -326,7 +590,7 @@ export default function ReviewApprovePage() {
                     categoryConfidence: 1,
                   })
                 }
-                className="bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
+                className="min-h-[44px] bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
               >
                 {CATEGORIES.map((c) => (
                   <option key={c} value={c}>
@@ -343,7 +607,7 @@ export default function ReviewApprovePage() {
                 value={fields.area || ''}
                 onChange={(e) => updateFields({ area: e.target.value || null })}
                 placeholder="e.g. Gulshan-e-Iqbal, Block 13-D"
-                className="bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
+                className="min-h-[44px] bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
               />
             </label>
 
@@ -354,7 +618,7 @@ export default function ReviewApprovePage() {
                 value={fields.startedAt || ''}
                 onChange={(e) => updateFields({ startedAt: e.target.value || null })}
                 placeholder="e.g. Last night, 11:30 PM"
-                className="bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
+                className="min-h-[44px] bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
               />
             </label>
 
@@ -363,7 +627,7 @@ export default function ReviewApprovePage() {
               <select
                 value={fields.impact || 'unknown'}
                 onChange={(e) => updateFields({ impact: e.target.value as ImpactLevel })}
-                className="bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
+                className="min-h-[44px] bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
               >
                 {IMPACTS.map((imp) => (
                   <option key={imp} value={imp}>
@@ -380,7 +644,7 @@ export default function ReviewApprovePage() {
                 value={fields.consumerNumber || ''}
                 onChange={(e) => updateFields({ consumerNumber: e.target.value || null })}
                 placeholder="Optional (e.g. LA-8834912)"
-                className="bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
+                className="min-h-[44px] bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
               />
             </label>
           </div>
@@ -395,7 +659,8 @@ export default function ReviewApprovePage() {
               {t.review.channelTitle}
             </h2>
             <p className="text-xs text-secondary-text mt-0.5">
-              {t.review.recipientLabel}: <span className="text-white font-medium">{destinationSummary}</span>
+              {t.review.recipientLabel}:{' '}
+              <span className="text-white font-medium">{destinationSummary}</span>
             </p>
           </div>
 
@@ -403,7 +668,7 @@ export default function ReviewApprovePage() {
           <div
             role="group"
             aria-label={t.review.channelTitle}
-            className="inline-flex bg-surface-2 border border-white/[0.08] rounded-full p-1"
+            className="inline-flex flex-wrap bg-surface-2 border border-white/[0.08] rounded-full p-1"
           >
             {(['email', 'whatsapp', 'both'] as ChannelChoice[]).map((choice) => {
               const active = channelChoice === choice;
@@ -414,8 +679,9 @@ export default function ReviewApprovePage() {
                   onClick={() => {
                     setChannelChoice(choice);
                     setPreviewTab(choice === 'whatsapp' ? 'whatsapp' : 'email');
+                    setActionError(null);
                   }}
-                  className={`min-h-[40px] px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                  className={`min-h-[44px] px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                     active
                       ? 'bg-primary text-on-primary'
                       : 'text-secondary-text hover:text-white'
@@ -428,12 +694,34 @@ export default function ReviewApprovePage() {
           </div>
         </div>
 
+        {/* Incremental Gmail Scope Notice when Email is selected and token not yet granted */}
+        {needsLiveGmailAuth && (
+          <div className="rounded-2xl bg-surface-2 border border-lavender/35 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs sm:text-sm font-medium text-white">
+                Gmail permission required only when you choose Email
+              </p>
+              <p className="text-xs text-secondary-text mt-0.5">
+                {t.signin.plainExplanation}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={gmailConnecting}
+              onClick={() => handleConnectGmail(false)}
+              className="min-h-[44px] px-4 py-2 rounded-full bg-lavender text-on-lavender text-xs font-semibold cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              {gmailConnecting ? t.orbStates.connecting : 'Grant Gmail Compose Access'}
+            </button>
+          </div>
+        )}
+
         {/* Message Preview Tabs */}
-        <div className="flex items-center gap-2 border-b border-white/[0.08] pb-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] pb-3">
           <button
             type="button"
             onClick={() => setPreviewTab('email')}
-            className={`min-h-[38px] inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+            className={`min-h-[44px] inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
               previewTab === 'email'
                 ? 'bg-lavender text-on-lavender'
                 : 'bg-surface-2 text-secondary-text hover:text-white'
@@ -445,7 +733,7 @@ export default function ReviewApprovePage() {
           <button
             type="button"
             onClick={() => setPreviewTab('whatsapp')}
-            className={`min-h-[38px] inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+            className={`min-h-[44px] inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
               previewTab === 'whatsapp'
                 ? 'bg-primary text-on-primary'
                 : 'bg-surface-2 text-secondary-text hover:text-white'
@@ -464,7 +752,7 @@ export default function ReviewApprovePage() {
                 type="text"
                 value={emailSubject}
                 onChange={(e) => setEditedSubject(e.target.value)}
-                className="w-full rounded-xl bg-surface-2 border border-white/10 px-4 py-2.5 text-sm text-white focus:outline-2 focus:outline-primary"
+                className="min-h-[44px] w-full rounded-xl bg-surface-2 border border-white/10 px-4 py-2.5 text-sm text-white focus:outline-2 focus:outline-primary"
               />
             </label>
             <textarea
@@ -493,7 +781,7 @@ export default function ReviewApprovePage() {
             type="checkbox"
             checked={summaryConfirmed}
             onChange={(e) => setSummaryConfirmed(e.target.checked)}
-            className="w-5 h-5 rounded accent-[#C7FF32] cursor-pointer"
+            className="w-5 h-5 rounded accent-[#C7FF32] cursor-pointer shrink-0"
           />
           <span className="text-sm sm:text-base font-medium text-white">
             {t.review.confirmCheckbox}
@@ -507,7 +795,7 @@ export default function ReviewApprovePage() {
             onClick={handleSaveDraftOnly}
             className="min-h-[48px] flex-1 sm:flex-initial px-5 py-3 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-sm font-medium text-white cursor-pointer disabled:opacity-50"
           >
-            {t.review.saveDraftBtn}
+            {submitting ? t.orbStates.connecting : t.review.saveDraftBtn}
           </button>
 
           <motion.button
@@ -526,7 +814,7 @@ export default function ReviewApprovePage() {
       {/* Approval Confirmation Popup */}
       <ModalShell
         open={confirmModalOpen}
-        onClose={() => setConfirmModalOpen(false)}
+        onClose={() => !submitting && setConfirmModalOpen(false)}
         ariaLabel={t.review.approvalModalTitle}
         maxWidthClass="max-w-xl"
       >
@@ -559,8 +847,9 @@ export default function ReviewApprovePage() {
           <div className="flex flex-col-reverse sm:flex-row justify-end gap-3">
             <button
               type="button"
+              disabled={submitting}
               onClick={() => setConfirmModalOpen(false)}
-              className="min-h-[48px] px-6 py-3 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-sm font-medium text-white cursor-pointer"
+              className="min-h-[48px] px-6 py-3 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-sm font-medium text-white cursor-pointer disabled:opacity-50"
             >
               {t.review.cancel}
             </button>

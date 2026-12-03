@@ -6,7 +6,7 @@ const DEMO_USER: UserProfile = {
   displayName: 'Zara Khan',
   email: 'zara.khan@gmail.com',
   initials: 'ZK',
-  gmailConnected: true,
+  gmailConnected: false,
 };
 
 export const mockAuthService: IAuthService = {
@@ -23,8 +23,8 @@ export const mockAuthService: IAuthService = {
     await new Promise((resolve) => setTimeout(resolve, 200));
   },
 
-  async connectGmail(): Promise<boolean> {
+  async connectGmail(): Promise<{ connected: boolean; accessToken: string | null }> {
     await new Promise((resolve) => setTimeout(resolve, 350));
-    return true;
+    return { connected: true, accessToken: 'mock-gmail-access-token' };
   },
 };

@@ -6,6 +6,7 @@ import {
   complaintsService,
   directoryService,
 } from '@/services';
+import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
 import type {
   ChannelChoice,
   ComplaintFields,
@@ -32,10 +33,19 @@ const EMPTY_FIELDS: ComplaintFields = {
   summary: null,
 };
 
+let activeSessionTeardown: (() => void) | null = null;
+export function registerLiveSessionTeardown(fn: (() => void) | null) {
+  activeSessionTeardown = fn;
+}
+
 interface AwazStoreState {
-  // User & Auth
+  // User & Auth (gmailAccessToken is in-memory ONLY, never persisted)
   user: UserProfile | null;
+  gmailAccessToken: string | null;
+  authInitialized: boolean;
+  usingMockFallback: boolean;
   consentAccepted: boolean;
+  saveTranscriptOptIn: boolean;
   demoMode: boolean;
 
   // Language & Accessibility
@@ -64,6 +74,7 @@ interface AwazStoreState {
   channelChoice: ChannelChoice;
   latestResultRecord: ComplaintRecord | null;
   latestStatuses: ComplaintStatusLabel[];
+  lastWhatsappUrl: string | null;
 
   // Complaints History
   complaints: ComplaintRecord[];
@@ -81,11 +92,15 @@ interface AwazStoreState {
   // Actions
   setLanguage: (lang: Language) => void;
   setReduceMotion: (val: boolean) => void;
-  signInDemo: () => Promise<UserProfile>;
+  setUserSession: (user: UserProfile | null, gmailAccessToken?: string | null) => void;
+  setAuthInitialized: (ready: boolean) => void;
+  setUsingMockFallback: (usingMock: boolean) => void;
+  signInDemo: (options?: { useRedirect?: boolean }) => Promise<UserProfile>;
   signOut: () => Promise<void>;
   disconnectGmail: () => Promise<void>;
-  connectGmail: () => Promise<void>;
+  connectGmail: (options?: { useRedirect?: boolean }) => Promise<boolean>;
   setConsentAccepted: (val: boolean) => void;
+  setSaveTranscriptOptIn: (val: boolean) => void;
   setConsentModalOpen: (val: boolean) => void;
   setMicModalOpen: (val: boolean) => void;
   setMicPermission: (state: MicPermissionState) => void;
@@ -108,11 +123,21 @@ interface AwazStoreState {
   setHazardOverlayOpen: (open: boolean) => void;
 
   setChannelChoice: (choice: ChannelChoice) => void;
-  setLatestResult: (record: ComplaintRecord, statuses: ComplaintStatusLabel[]) => void;
+  setLatestResult: (
+    record: ComplaintRecord,
+    statuses: ComplaintStatusLabel[],
+    whatsappUrl?: string | null
+  ) => void;
+  upsertComplaintResult: (record: ComplaintRecord, whatsappUrl?: string | null) => void;
+  setLastWhatsappUrl: (url: string | null) => void;
 
   loadComplaints: () => Promise<void>;
   saveNewComplaint: (
-    payload: Omit<ComplaintRecord, 'id' | 'uid' | 'createdAt' | 'updatedAt'>
+    payload: Omit<ComplaintRecord, 'id' | 'uid' | 'createdAt' | 'updatedAt'> & {
+      consumerNumber?: string | null;
+      saveTranscriptOptIn?: boolean;
+      transcript?: Pick<TranscriptMessage, 'sender' | 'text' | 'isUrdu' | 'timestamp'>[];
+    }
   ) => Promise<ComplaintRecord>;
   updateComplaintRecord: (
     id: string,
@@ -131,8 +156,12 @@ interface AwazStoreState {
 
 export const useAwazStore = create<AwazStoreState>((set, get) => ({
   user: null,
+  gmailAccessToken: null,
+  authInitialized: false,
+  usingMockFallback: !isFirebaseBrowserConfigured(),
   consentAccepted: false,
-  demoMode: true,
+  saveTranscriptOptIn: false,
+  demoMode: process.env.NEXT_PUBLIC_DEMO_MODE !== 'false',
 
   language: 'en',
   reduceMotion: false,
@@ -156,6 +185,7 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
   channelChoice: 'email',
   latestResultRecord: null,
   latestStatuses: [],
+  lastWhatsappUrl: null,
 
   complaints: [],
   complaintsLoading: false,
@@ -170,42 +200,86 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
 
   setLanguage: (language) => set({ language }),
   setReduceMotion: (reduceMotion) => set({ reduceMotion }),
+  setAuthInitialized: (authInitialized) => set({ authInitialized }),
+  setUsingMockFallback: (usingMockFallback) => set({ usingMockFallback }),
 
-  signInDemo: async () => {
-    const profile = await authService.signInWithGoogle();
-    set({ user: profile });
+  setUserSession: (user, gmailAccessToken) =>
+    set((state) => ({
+      user: user
+        ? {
+            ...user,
+            gmailConnected: Boolean(
+              gmailAccessToken ?? (state.user?.uid === user.uid ? state.gmailAccessToken : null)
+            ),
+          }
+        : null,
+      gmailAccessToken:
+        gmailAccessToken !== undefined
+          ? gmailAccessToken
+          : user && state.user?.uid === user.uid
+          ? state.gmailAccessToken
+          : null,
+    })),
+
+  signInDemo: async (options) => {
+    const profile = await authService.signInWithGoogle(options);
+    set({
+      user: profile,
+      gmailAccessToken: null,
+    });
     await get().loadComplaints();
     return profile;
   },
 
   signOut: async () => {
+    try {
+      activeSessionTeardown?.();
+    } catch {
+      // ignore teardown errors
+    }
     await authService.signOut();
     set({
       user: null,
+      gmailAccessToken: null,
       consentAccepted: false,
+      saveTranscriptOptIn: false,
       complaints: [],
+      transcript: [],
+      fields: { ...EMPTY_FIELDS },
       sessionActive: false,
+      sessionSecondsElapsed: 0,
       orbState: 'idle',
+      audioLevel: 0,
+      latestResultRecord: null,
+      latestStatuses: [],
+      lastWhatsappUrl: null,
     });
   },
 
   disconnectGmail: async () => {
     await authService.disconnectGmail();
     const current = get().user;
-    if (current) {
-      set({ user: { ...current, gmailConnected: false } });
-    }
+    set({
+      gmailAccessToken: null,
+      user: current ? { ...current, gmailConnected: false } : null,
+    });
   },
 
-  connectGmail: async () => {
-    const ok = await authService.connectGmail();
+  connectGmail: async (options) => {
+    const res = await authService.connectGmail(options);
     const current = get().user;
-    if (current && ok) {
-      set({ user: { ...current, gmailConnected: true } });
+    if (current && res.connected && res.accessToken) {
+      set({
+        gmailAccessToken: res.accessToken,
+        user: { ...current, gmailConnected: true },
+      });
+      return true;
     }
+    return false;
   },
 
   setConsentAccepted: (consentAccepted) => set({ consentAccepted }),
+  setSaveTranscriptOptIn: (saveTranscriptOptIn) => set({ saveTranscriptOptIn }),
   setConsentModalOpen: (consentModalOpen) => set({ consentModalOpen }),
   setMicModalOpen: (micModalOpen) => set({ micModalOpen }),
   setMicPermission: (micPermission) => set({ micPermission }),
@@ -227,6 +301,11 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
   tickSessionTimer: () => {
     const next = get().sessionSecondsElapsed + 1;
     if (next >= 300) {
+      try {
+        activeSessionTeardown?.();
+      } catch {
+        // ignore
+      }
       set({
         sessionSecondsElapsed: 300,
         sessionActive: false,
@@ -285,11 +364,36 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
 
   setChannelChoice: (channelChoice) => set({ channelChoice }),
 
-  setLatestResult: (latestResultRecord, latestStatuses) =>
-    set({ latestResultRecord, latestStatuses }),
+  setLatestResult: (latestResultRecord, latestStatuses, whatsappUrl) =>
+    set({
+      latestResultRecord,
+      latestStatuses,
+      lastWhatsappUrl: whatsappUrl !== undefined ? whatsappUrl : get().lastWhatsappUrl,
+    }),
+
+  upsertComplaintResult: (record, whatsappUrl) =>
+    set((state) => {
+      const exists = state.complaints.some((c) => c.id === record.id);
+      const complaints = exists
+        ? state.complaints.map((c) => (c.id === record.id ? record : c))
+        : [record, ...state.complaints];
+      return {
+        complaints,
+        latestResultRecord: record,
+        latestStatuses: record.statuses,
+        lastWhatsappUrl: whatsappUrl !== undefined ? whatsappUrl : state.lastWhatsappUrl,
+      };
+    }),
+
+  setLastWhatsappUrl: (lastWhatsappUrl) => set({ lastWhatsappUrl }),
 
   loadComplaints: async () => {
-    const uid = get().user?.uid || 'demo-user-karachi-01';
+    const currentUser = get().user;
+    if (!currentUser && isFirebaseBrowserConfigured()) {
+      set({ complaints: [], complaintsLoading: false });
+      return;
+    }
+    const uid = currentUser?.uid || 'demo-user-karachi-01';
     set({ complaintsLoading: true });
     try {
       const items = await complaintsService.listComplaints(uid);
@@ -338,6 +442,9 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
       fields: { ...EMPTY_FIELDS },
       latestResultRecord: null,
       latestStatuses: [],
+      lastWhatsappUrl: null,
+      consentAccepted: false,
+      saveTranscriptOptIn: false,
     });
   },
 
@@ -373,6 +480,6 @@ export function getChannelDestinationInfo(channelId: 'ke_email' | 'ke_whatsapp',
   const dest = directoryService.getChannelDestination(channelId);
   return {
     label: language === 'ur' ? dest.labelUr : dest.label,
-    value: dest.value,
+    description: dest.description,
   };
 }

@@ -1,0 +1,192 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { AWAZ_SYSTEM_INSTRUCTION, AWAZ_TOOL_DECLARATIONS } from '@/lib/agent/prompt';
+import { checkHazardInText, detectUrduScript } from '@/lib/hazard';
+import { requireAuth } from '@/lib/server/auth';
+import { isGeminiConfigured } from '@/lib/server/env';
+import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
+import { getGeminiServerClient } from '@/lib/server/gemini';
+import { requireAllowedOrigin } from '@/lib/server/origin';
+import { enforceUserAndIpRateLimit } from '@/lib/server/rateLimit';
+import { parseStrictBody } from '@/lib/server/validate';
+import type { ComplaintFields } from '@/types/awaz';
+
+const AgentTurnSchema = z
+  .object({
+    input: z.string().min(1).max(2000),
+    language: z.enum(['en', 'ur']),
+    currentFields: z
+      .object({
+        category: z
+          .enum([
+            'power_outage',
+            'voltage_problem',
+            'transformer_feeder',
+            'broken_wire',
+            'meter_complaint',
+            'billing_complaint',
+            'connection_inquiry',
+          ])
+          .nullable(),
+        categoryConfidence: z.number().nullable(),
+        area: z.string().max(200).nullable(),
+        startedAt: z.string().max(160).nullable(),
+        impact: z
+          .enum(['single_home', 'multiple_homes', 'whole_street', 'unknown'])
+          .nullable(),
+        consumerNumber: z.string().max(40).nullable(),
+        hazardDetected: z.boolean(),
+        hazardNote: z.string().max(200).nullable(),
+        summary: z.string().max(1000).nullable(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export async function POST(request: Request) {
+  let uid: string | null = null;
+  try {
+    requireAllowedOrigin(request);
+    const user = await requireAuth(request);
+    uid = user.uid;
+
+    enforceUserAndIpRateLimit({
+      request,
+      uid,
+      scope: 'agent_turn',
+      userLimit: 40,
+      ipLimit: 80,
+      windowMs: 60_000,
+    });
+
+    const body = await parseStrictBody(request, AgentTurnSchema);
+
+    // Deterministic code-level hazard scan always runs before calling the model
+    const hazardCheck = checkHazardInText(body.input);
+    if (hazardCheck.hazard) {
+      logServerEvent({ event: 'agent_turn_hazard', uid, status: 200 });
+      return NextResponse.json(
+        {
+          replyText:
+            body.language === 'ur'
+              ? 'خطرے کی نشاندہی ہوئی ہے۔ براہ کرم دور رہیں، کسی چیز کو نہ چھوئیں، اور 118 پر کال کریں۔'
+              : 'Safety hazard detected. Stay far away, keep others away, do not touch anything, and call 118.',
+          replyIsUrdu: body.language === 'ur',
+          updatedFields: {
+            hazardDetected: true,
+            hazardNote: hazardCheck.matchedTerm,
+          },
+          hazardTriggered: true,
+          hazardReason: hazardCheck.matchedTerm ?? 'electrical hazard',
+          readyForReview: false,
+        },
+        { status: 200 }
+      );
+    }
+
+    if (!isGeminiConfigured()) {
+      throw new ApiError(503, 'NOT_CONFIGURED', 'Gemini API key is not configured.');
+    }
+
+    const ai = getGeminiServerClient();
+    if (!ai) {
+      throw new ApiError(503, 'NOT_CONFIGURED', 'Gemini client unavailable.');
+    }
+
+    const contextPrompt = [
+      `Preferred UI language: ${body.language === 'ur' ? 'Urdu' : 'English/Roman Urdu'}.`,
+      `Current collected fields JSON: ${JSON.stringify({
+        category: body.currentFields.category,
+        area: body.currentFields.area,
+        startedAt: body.currentFields.startedAt,
+        impact: body.currentFields.impact,
+        hasConsumerNumber: Boolean(body.currentFields.consumerNumber),
+        summary: body.currentFields.summary,
+      })}`,
+      `User message: ${body.input}`,
+      'Call tools to classify or update fields when learned, and respond with one short respectful question or summary readback.',
+    ].join('\n');
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: contextPrompt,
+      config: {
+        systemInstruction: AWAZ_SYSTEM_INSTRUCTION,
+        tools: [{ functionDeclarations: AWAZ_TOOL_DECLARATIONS }],
+      },
+    });
+
+    const updatedFields: Partial<ComplaintFields> = {};
+    let hazardTriggered = false;
+    let hazardReason: string | undefined;
+    let readyForReview = false;
+
+    for (const call of response.functionCalls ?? []) {
+      const args = (call.args || {}) as Record<string, unknown>;
+      if (call.name === 'classify_complaint' && typeof args.category === 'string') {
+        updatedFields.category = args.category as ComplaintFields['category'];
+        if (typeof args.confidence === 'number') {
+          updatedFields.categoryConfidence = args.confidence;
+        }
+      } else if (call.name === 'update_complaint_fields') {
+        if (typeof args.category === 'string') {
+          updatedFields.category = args.category as ComplaintFields['category'];
+        }
+        if (typeof args.area === 'string') updatedFields.area = args.area;
+        if (typeof args.startedAt === 'string') updatedFields.startedAt = args.startedAt;
+        if (typeof args.impact === 'string') {
+          updatedFields.impact = args.impact as ComplaintFields['impact'];
+        }
+        if (typeof args.consumerNumber === 'string') {
+          updatedFields.consumerNumber = args.consumerNumber;
+        }
+        if (typeof args.summary === 'string') updatedFields.summary = args.summary;
+      } else if (call.name === 'compose_report' && typeof args.summary === 'string') {
+        updatedFields.summary = args.summary;
+      } else if (call.name === 'request_approval' && args.summaryConfirmedByUser === true) {
+        readyForReview = true;
+      } else if (call.name === 'report_hazard') {
+        hazardTriggered = true;
+        hazardReason =
+          typeof args.matchedDescription === 'string'
+            ? args.matchedDescription
+            : 'electrical hazard';
+        updatedFields.hazardDetected = true;
+        updatedFields.hazardNote = hazardReason;
+      }
+    }
+
+    const replyText =
+      response.text?.trim() ||
+      (hazardTriggered
+        ? 'Stay far away, keep others away, do not touch anything, and call 118 immediately.'
+        : body.language === 'ur'
+        ? 'شکریہ۔ براہ کرم مزید تفصیل بتائیں۔'
+        : 'Thank you. Could you share the next detail?');
+
+    // Re-check model output for hazard keywords defensively
+    const outHazard = checkHazardInText(JSON.stringify(updatedFields));
+    if (outHazard.hazard) {
+      hazardTriggered = true;
+      hazardReason = outHazard.matchedTerm ?? undefined;
+      updatedFields.hazardDetected = true;
+      updatedFields.hazardNote = outHazard.matchedTerm;
+    }
+
+    logServerEvent({ event: 'agent_turn', uid, status: 200 });
+
+    return NextResponse.json(
+      {
+        replyText,
+        replyIsUrdu: detectUrduScript(replyText),
+        updatedFields,
+        hazardTriggered,
+        hazardReason,
+        readyForReview,
+      },
+      { status: 200 }
+    );
+  } catch (err) {
+    return handleApiError(err, 'agent_turn', uid);
+  }
+}

@@ -5,25 +5,31 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   Copy,
   History,
+  Lock,
   MessageCircle,
   Plus,
 } from 'lucide-react';
 import { getDictionary } from '@/i18n';
 import { useAwazStore } from '@/store/useAwazStore';
 import { whatsappService } from '@/services';
+import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
 import type { ComplaintStatusLabel } from '@/types/awaz';
 
 export default function ResultPage() {
   const router = useRouter();
 
+  const user = useAwazStore((s) => s.user);
+  const authInitialized = useAwazStore((s) => s.authInitialized);
   const language = useAwazStore((s) => s.language);
   const reduceMotion = useAwazStore((s) => s.reduceMotion);
   const latestResultRecord = useAwazStore((s) => s.latestResultRecord);
   const latestStatuses = useAwazStore((s) => s.latestStatuses);
+  const lastWhatsappUrl = useAwazStore((s) => s.lastWhatsappUrl);
   const updateComplaintRecord = useAwazStore((s) => s.updateComplaintRecord);
   const clearFields = useAwazStore((s) => s.clearFields);
   const clearTranscript = useAwazStore((s) => s.clearTranscript);
@@ -31,8 +37,31 @@ export default function ResultPage() {
 
   const [copied, setCopied] = useState(false);
   const [refInput, setRefInput] = useState(latestResultRecord?.userReference || '');
+  const [markingSent, setMarkingSent] = useState(false);
+  const [savingRef, setSavingRef] = useState(false);
+  const [inlineError, setInlineError] = useState<string | null>(null);
 
   const t = getDictionary(language);
+  const guestBlocked = isFirebaseBrowserConfigured() && authInitialized && !user;
+
+  if (guestBlocked) {
+    return (
+      <main className="w-[92%] max-w-md mx-auto py-14">
+        <div className="rounded-[28px] bg-surface border border-white/[0.08] p-6 sm:p-8 flex flex-col items-center text-center gap-5">
+          <div className="w-14 h-14 rounded-full bg-primary/15 border border-primary/35 text-primary flex items-center justify-center">
+            <Lock className="w-6 h-6" />
+          </div>
+          <h1 className="font-heading text-2xl font-light text-white">{t.signin.title}</h1>
+          <Link
+            href="/signin"
+            className="min-h-[48px] w-full px-6 py-3 rounded-full bg-primary text-on-primary text-sm font-semibold inline-flex items-center justify-center"
+          >
+            {t.nav.signIn}
+          </Link>
+        </div>
+      </main>
+    );
+  }
 
   const statusesToShow: ComplaintStatusLabel[] =
     latestStatuses.length > 0
@@ -55,31 +84,51 @@ export default function ResultPage() {
   };
 
   const handleMarkUserSent = async () => {
-    if (!latestResultRecord) return;
+    if (!latestResultRecord || markingSent) return;
     if (statusesToShow.includes('User says sent')) return;
-    const nextStatuses: ComplaintStatusLabel[] = [...statusesToShow, 'User says sent'];
-    await updateComplaintRecord(latestResultRecord.id, {
-      status: 'User says sent',
-      statuses: nextStatuses,
-    });
-    addToast({ type: 'info', title: 'User says sent' });
+    setInlineError(null);
+    setMarkingSent(true);
+    try {
+      const nextStatuses: ComplaintStatusLabel[] = [...statusesToShow, 'User says sent'];
+      await updateComplaintRecord(latestResultRecord.id, {
+        status: 'User says sent',
+        statuses: nextStatuses,
+      });
+      addToast({ type: 'info', title: 'User says sent' });
+    } catch (err) {
+      setInlineError(
+        err instanceof Error ? err.message : 'Could not update complaint status right now.'
+      );
+    } finally {
+      setMarkingSent(false);
+    }
   };
 
   const handleSaveRef = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = refInput.trim();
-    if (!cleaned || !latestResultRecord) return;
-    const nextStatuses: ComplaintStatusLabel[] = statusesToShow.includes(
-      'Reference number added'
-    )
-      ? statusesToShow
-      : [...statusesToShow, 'Reference number added'];
-    await updateComplaintRecord(latestResultRecord.id, {
-      userReference: cleaned,
-      status: 'Reference number added',
-      statuses: nextStatuses,
-    });
-    addToast({ type: 'success', title: 'Reference number added' });
+    if (!cleaned || !latestResultRecord || savingRef) return;
+    setInlineError(null);
+    setSavingRef(true);
+    try {
+      const nextStatuses: ComplaintStatusLabel[] = statusesToShow.includes(
+        'Reference number added'
+      )
+        ? statusesToShow
+        : [...statusesToShow, 'Reference number added'];
+      await updateComplaintRecord(latestResultRecord.id, {
+        userReference: cleaned,
+        status: 'Reference number added',
+        statuses: nextStatuses,
+      });
+      addToast({ type: 'success', title: 'Reference number added' });
+    } catch (err) {
+      setInlineError(
+        err instanceof Error ? err.message : 'Could not save reference number right now.'
+      );
+    } finally {
+      setSavingRef(false);
+    }
   };
 
   const handleNewComplaint = () => {
@@ -88,10 +137,12 @@ export default function ResultPage() {
     router.push('/voice');
   };
 
-  const whatsappUrl = whatsappService.buildClickToChatUrl({
-    channelId: 'ke_whatsapp',
-    text: reportText,
-  });
+  const whatsappUrl =
+    lastWhatsappUrl ||
+    whatsappService.buildClickToChatUrl({
+      channelId: 'ke_whatsapp',
+      text: reportText,
+    });
 
   const hasWhatsApp =
     latestResultRecord?.channelChoice === 'whatsapp' ||
@@ -132,6 +183,16 @@ export default function ResultPage() {
         </div>
       </div>
 
+      {inlineError && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-emergency/10 border border-emergency/45 p-4 flex items-center gap-3 text-sm text-white"
+        >
+          <AlertCircle className="w-5 h-5 text-emergency shrink-0" />
+          <span>{inlineError}</span>
+        </div>
+      )}
+
       {/* Truthful Status Chips */}
       <section className="rounded-[24px] bg-surface border border-white/[0.08] p-6 flex flex-col gap-4">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-secondary-text">
@@ -162,7 +223,11 @@ export default function ResultPage() {
             onClick={handleCopy}
             className="min-h-[48px] px-5 py-2.5 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-sm font-medium text-white inline-flex items-center gap-2 cursor-pointer"
           >
-            {copied ? <Check className="w-4 h-4 text-primary" /> : <Copy className="w-4 h-4 text-lavender" />}
+            {copied ? (
+              <Check className="w-4 h-4 text-primary" />
+            ) : (
+              <Copy className="w-4 h-4 text-lavender" />
+            )}
             <span>{copied ? t.result.copied : t.result.copyReport}</span>
           </button>
 
@@ -181,10 +246,11 @@ export default function ResultPage() {
               {!statusesToShow.includes('User says sent') && latestResultRecord && (
                 <button
                   type="button"
+                  disabled={markingSent}
                   onClick={handleMarkUserSent}
-                  className="min-h-[48px] px-5 py-2.5 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-sm font-medium text-white cursor-pointer"
+                  className="min-h-[48px] px-5 py-2.5 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-sm font-medium text-white cursor-pointer disabled:opacity-60"
                 >
-                  {t.result.userSaysSentBtn}
+                  {markingSent ? t.orbStates.connecting : t.result.userSaysSentBtn}
                 </button>
               )}
             </>
@@ -215,10 +281,10 @@ export default function ResultPage() {
           />
           <button
             type="submit"
-            disabled={!refInput.trim() || !latestResultRecord}
+            disabled={!refInput.trim() || !latestResultRecord || savingRef}
             className="min-h-[48px] px-6 py-3 rounded-full bg-lavender hover:opacity-90 text-on-lavender text-sm font-semibold disabled:opacity-40 cursor-pointer"
           >
-            {t.result.saveRefBtn}
+            {savingRef ? t.orbStates.connecting : t.result.saveRefBtn}
           </button>
         </form>
       </section>

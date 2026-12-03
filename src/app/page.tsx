@@ -88,7 +88,7 @@ export default function LandingPage() {
       {/* Hero Grid */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
         {/* Left Column: Copy, Language, Emergency Note, Primary CTA */}
-        <div className="lg:col-span-7 flex flex-col gap-6 order-2 lg:order-1">
+        <div className="lg:col-span-7 flex flex-col gap-6 order-2 lg:order-1 min-w-0">
           {/* Status + Independence Tag */}
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface border border-white/[0.08] text-xs font-medium text-white">
@@ -102,6 +102,9 @@ export default function LandingPage() {
           </div>
 
           <div className="flex flex-col gap-3">
+            <p className="text-xs sm:text-sm font-medium uppercase tracking-[0.16em] text-primary">
+              {t.tagline}
+            </p>
             <h1 className="font-heading text-3xl sm:text-5xl font-light tracking-tight text-white leading-[1.15]">
               {t.landing.heroTitle}
             </h1>
@@ -220,7 +223,7 @@ export default function LandingPage() {
         </div>
 
         {/* Right Column: Dominant Hero Orb + Recent Activity */}
-        <div className="lg:col-span-5 flex flex-col items-center gap-6 order-1 lg:order-2">
+        <div className="lg:col-span-5 flex flex-col items-center gap-6 order-1 lg:order-2 min-w-0">
           <div className="relative flex flex-col items-center justify-center">
             <AwazOrb state="idle" level={0} size={orbSize} />
             <span className="mt-2 px-3.5 py-1 rounded-full bg-surface border border-white/[0.08] text-xs font-medium text-secondary-text">

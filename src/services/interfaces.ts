@@ -6,10 +6,30 @@ import type {
   ComplaintRecord,
   ComplaintStatusLabel,
   ComposedReport,
+  ImpactLevel,
   Language,
   OrbState,
+  TranscriptMessage,
   UserProfile,
 } from '@/types/awaz';
+
+export interface ServerComplaintPayload {
+  category: ComplaintCategory;
+  categoryConfidence: number;
+  area: string;
+  startedAt: string;
+  impact: ImpactLevel;
+  consumerNumber?: string | null;
+  consumerRefMasked?: string | null;
+  hazardFlag?: boolean;
+  summary: string;
+  reportText: string;
+  emailSubject?: string;
+  channelChoice: ChannelChoice;
+  channelIds: ChannelId[];
+  saveTranscriptOptIn?: boolean;
+  transcript?: Pick<TranscriptMessage, 'sender' | 'text' | 'isUrdu' | 'timestamp'>[];
+}
 
 export interface IDirectoryService {
   lookupChannel(category: ComplaintCategory | null): Promise<DirectoryEntry[]>;
@@ -18,25 +38,46 @@ export interface IDirectoryService {
 }
 
 export interface IAuthService {
-  signInWithGoogle(): Promise<UserProfile>;
+  signInWithGoogle(options?: { useRedirect?: boolean }): Promise<UserProfile>;
   signOut(): Promise<void>;
   disconnectGmail(): Promise<void>;
-  connectGmail(): Promise<boolean>;
+  connectGmail(options?: { useRedirect?: boolean }): Promise<{
+    connected: boolean;
+    accessToken: string | null;
+  }>;
 }
 
 export interface IGmailService {
+  issueApproval(params: {
+    channelId: 'ke_email' | 'ke_whatsapp';
+    subject: string;
+    body: string;
+  }): Promise<{ approvalToken: string; approvalId: string; expiresAt: string }>;
+
   createDraft(params: {
     channelId: 'ke_email';
     subject: string;
     body: string;
-  }): Promise<{ draftId: string; status: ComplaintStatusLabel }>;
+    complaintId?: string;
+    complaintPayload?: ServerComplaintPayload;
+  }): Promise<{
+    draftId: string;
+    status: ComplaintStatusLabel;
+    complaint?: ComplaintRecord;
+  }>;
 
   sendEmail(params: {
     channelId: 'ke_email';
     subject: string;
     body: string;
     approvalToken: string;
-  }): Promise<{ messageId: string; status: ComplaintStatusLabel }>;
+    complaintId?: string;
+    complaintPayload?: ServerComplaintPayload;
+  }): Promise<{
+    messageId: string;
+    status: ComplaintStatusLabel;
+    complaint?: ComplaintRecord;
+  }>;
 }
 
 export interface IWhatsappService {
@@ -48,12 +89,25 @@ export interface IWhatsappService {
   openWhatsApp(params: {
     channelId: 'ke_whatsapp';
     text: string;
-  }): Promise<{ url: string; status: ComplaintStatusLabel }>;
+    approvalToken?: string;
+    complaintId?: string;
+    complaintPayload?: ServerComplaintPayload;
+  }): Promise<{
+    url: string;
+    status: ComplaintStatusLabel;
+    complaint?: ComplaintRecord;
+  }>;
 }
 
 export interface IComplaintsService {
   listComplaints(uid: string): Promise<ComplaintRecord[]>;
-  saveComplaint(record: Omit<ComplaintRecord, 'id' | 'createdAt' | 'updatedAt'>): Promise<ComplaintRecord>;
+  saveComplaint(
+    record: Omit<ComplaintRecord, 'id' | 'createdAt' | 'updatedAt'> & {
+      consumerNumber?: string | null;
+      saveTranscriptOptIn?: boolean;
+      transcript?: Pick<TranscriptMessage, 'sender' | 'text' | 'isUrdu' | 'timestamp'>[];
+    }
+  ): Promise<ComplaintRecord>;
   updateComplaint(
     id: string,
     patch: Partial<Pick<ComplaintRecord, 'userReference' | 'status' | 'statuses'>>

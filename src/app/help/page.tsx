@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { HelpCircle, Lock, ShieldAlert, Trash2 } from 'lucide-react';
+import { AlertCircle, HelpCircle, Lock, ShieldAlert, Trash2 } from 'lucide-react';
 import { getDictionary } from '@/i18n';
 import { useAwazStore } from '@/store/useAwazStore';
 import { ModalShell } from '@/components/ui/ModalShell';
@@ -12,16 +12,31 @@ export default function HelpPrivacyPage() {
   const addToast = useAwazStore((s) => s.addToast);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const t = getDictionary(language);
 
   const handleDeleteAll = async () => {
-    await deleteAllUserData();
-    setConfirmOpen(false);
-    addToast({
-      type: 'success',
-      title: 'All saved data deleted',
-      description: 'Your complaints and session draft fields have been cleared.',
-    });
+    setErrorMsg(null);
+    setDeleting(true);
+    try {
+      await deleteAllUserData();
+      setConfirmOpen(false);
+      addToast({
+        type: 'success',
+        title: 'All saved data deleted',
+        description: 'Your complaints, consents, and session draft fields have been cleared.',
+      });
+    } catch (err) {
+      setConfirmOpen(false);
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not delete your data right now. Please try again.'
+      );
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -34,6 +49,16 @@ export default function HelpPrivacyPage() {
           {t.help.subtitle}
         </p>
       </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-emergency/10 border border-emergency/45 p-4 flex items-center gap-3 text-sm text-white"
+        >
+          <AlertCircle className="w-5 h-5 text-emergency shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <section className="rounded-[24px] bg-surface border border-white/[0.08] p-6 flex flex-col gap-4">
@@ -96,7 +121,7 @@ export default function HelpPrivacyPage() {
 
       {/* Delete My Data Card */}
       <section className="rounded-[24px] bg-surface border border-emergency/35 p-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0 flex-1">
           <h2 className="font-heading text-lg font-semibold text-white">
             {t.help.deleteDataBtn}
           </h2>
@@ -104,8 +129,9 @@ export default function HelpPrivacyPage() {
         </div>
         <button
           type="button"
+          disabled={deleting}
           onClick={() => setConfirmOpen(true)}
-          className="min-h-[48px] px-6 py-3 rounded-full bg-emergency hover:bg-emergency/90 text-on-emergency text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+          className="min-h-[48px] px-6 py-3 rounded-full bg-emergency hover:bg-emergency/90 text-on-emergency text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
         >
           <Trash2 className="w-4 h-4" />
           <span>{t.help.deleteDataBtn}</span>
@@ -114,7 +140,7 @@ export default function HelpPrivacyPage() {
 
       <ModalShell
         open={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
+        onClose={() => !deleting && setConfirmOpen(false)}
         ariaLabel={t.help.deleteDataBtn}
         maxWidthClass="max-w-md"
       >
@@ -128,17 +154,19 @@ export default function HelpPrivacyPage() {
           <div className="flex justify-end gap-3">
             <button
               type="button"
+              disabled={deleting}
               onClick={() => setConfirmOpen(false)}
-              className="min-h-[44px] px-5 py-2.5 rounded-full bg-surface-2 text-sm text-white cursor-pointer"
+              className="min-h-[44px] px-5 py-2.5 rounded-full bg-surface-2 text-sm text-white cursor-pointer disabled:opacity-50"
             >
               {t.complaints.cancel}
             </button>
             <button
               type="button"
+              disabled={deleting}
               onClick={handleDeleteAll}
-              className="min-h-[44px] px-6 py-2.5 rounded-full bg-emergency text-on-emergency text-sm font-semibold cursor-pointer"
+              className="min-h-[44px] px-6 py-2.5 rounded-full bg-emergency text-on-emergency text-sm font-semibold cursor-pointer disabled:opacity-60"
             >
-              {t.complaints.confirmDelete}
+              {deleting ? t.orbStates.connecting : t.complaints.confirmDelete}
             </button>
           </div>
         </div>

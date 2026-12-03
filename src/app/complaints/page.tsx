@@ -4,10 +4,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
+  AlertCircle,
   Bolt,
   FileText,
   Gauge,
   History,
+  Lock,
   Mic,
   Plus,
   Search,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import { getDictionary } from '@/i18n';
 import { useAwazStore } from '@/store/useAwazStore';
+import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
 import { formatPakistanTime } from '@/lib/hazard';
 import { ModalShell } from '@/components/ui/ModalShell';
 import type { ComplaintCategory, ComplaintRecord } from '@/types/awaz';
@@ -39,6 +42,8 @@ function getCategoryIcon(category: ComplaintCategory) {
 }
 
 export default function ComplaintsPage() {
+  const user = useAwazStore((s) => s.user);
+  const authInitialized = useAwazStore((s) => s.authInitialized);
   const language = useAwazStore((s) => s.language);
   const complaints = useAwazStore((s) => s.complaints);
   const complaintsLoading = useAwazStore((s) => s.complaintsLoading);
@@ -50,14 +55,18 @@ export default function ComplaintsPage() {
   const [search, setSearch] = useState('');
   const [selectedRecord, setSelectedRecord] = useState<ComplaintRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ComplaintRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const t = getDictionary(language);
+  const firebaseConfigured = isFirebaseBrowserConfigured();
+  const guestBlocked = firebaseConfigured && authInitialized && !user;
 
   useEffect(() => {
-    if (complaints.length === 0) {
+    if (!guestBlocked && complaints.length === 0) {
       loadComplaints();
     }
-  }, [complaints.length, loadComplaints]);
+  }, [complaints.length, guestBlocked, loadComplaints]);
 
   const filtered = useMemo(() => {
     return complaints.filter((c) => {
@@ -91,14 +100,47 @@ export default function ComplaintsPage() {
   ];
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
-    await deleteComplaintRecord(deleteTarget.id);
-    if (selectedRecord?.id === deleteTarget.id) {
-      setSelectedRecord(null);
+    if (!deleteTarget || deleting) return;
+    setErrorMsg(null);
+    setDeleting(true);
+    try {
+      await deleteComplaintRecord(deleteTarget.id);
+      if (selectedRecord?.id === deleteTarget.id) {
+        setSelectedRecord(null);
+      }
+      setDeleteTarget(null);
+      addToast({ type: 'info', title: 'Complaint record deleted' });
+    } catch (err) {
+      setDeleteTarget(null);
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Could not delete complaint record.'
+      );
+    } finally {
+      setDeleting(false);
     }
-    setDeleteTarget(null);
-    addToast({ type: 'info', title: 'Complaint record deleted' });
   };
+
+  if (guestBlocked) {
+    return (
+      <main className="w-[92%] max-w-md mx-auto py-14">
+        <div className="rounded-[28px] bg-surface border border-white/[0.08] p-6 sm:p-8 flex flex-col items-center text-center gap-5">
+          <div className="w-14 h-14 rounded-full bg-primary/15 border border-primary/35 text-primary flex items-center justify-center">
+            <Lock className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="font-heading text-2xl font-light text-white">{t.signin.title}</h1>
+            <p className="text-sm text-secondary-text mt-2">{t.signin.subtitle}</p>
+          </div>
+          <Link
+            href="/signin"
+            className="min-h-[48px] w-full px-6 py-3 rounded-full bg-primary text-on-primary text-sm font-semibold inline-flex items-center justify-center"
+          >
+            {t.nav.signIn}
+          </Link>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="w-[92%] max-w-[1340px] mx-auto py-6 sm:py-10 flex flex-col gap-6">
@@ -114,26 +156,36 @@ export default function ComplaintsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-          <div className="flex-1 sm:w-72 flex items-center gap-2 bg-surface border border-white/[0.08] rounded-full px-4 py-2.5">
+          <div className="flex-1 min-w-[200px] sm:w-72 flex items-center gap-2 bg-surface border border-white/[0.08] rounded-full px-4 py-2">
             <Search className="w-4 h-4 text-secondary-text shrink-0" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.complaints.searchPlaceholder}
-              className="flex-1 bg-transparent text-sm text-white placeholder:text-secondary-text focus:outline-none"
+              className="flex-1 min-w-0 min-h-[36px] bg-transparent text-sm text-white placeholder:text-secondary-text focus:outline-none"
             />
           </div>
 
           <Link
             href="/voice"
-            className="min-h-[44px] px-5 py-2.5 rounded-full bg-primary hover:bg-primary-bright text-on-primary text-sm font-semibold inline-flex items-center gap-2 shrink-0"
+            className="min-h-[48px] px-5 py-2.5 rounded-full bg-primary hover:bg-primary-bright text-on-primary text-sm font-semibold inline-flex items-center gap-2 shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>{t.result.newComplaintBtn}</span>
           </Link>
         </div>
       </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-emergency/10 border border-emergency/45 p-4 flex items-center gap-3 text-sm text-white"
+        >
+          <AlertCircle className="w-5 h-5 text-emergency shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
       {/* Filter Chips */}
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter complaints">
@@ -144,7 +196,7 @@ export default function ComplaintsPage() {
               key={chip.key}
               type="button"
               onClick={() => setFilter(chip.key)}
-              className={`min-h-[40px] px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
+              className={`min-h-[44px] px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
                 active
                   ? 'bg-primary text-on-primary border-primary'
                   : 'bg-surface border-white/[0.08] text-secondary-text hover:text-white'
@@ -201,7 +253,7 @@ export default function ComplaintsPage() {
             return (
               <li
                 key={item.id}
-                className="rounded-[24px] bg-surface border border-white/[0.08] hover:border-white/20 p-5 flex flex-col justify-between gap-4 transition-colors"
+                className="rounded-[24px] bg-surface border border-white/[0.08] hover:border-white/20 p-5 flex flex-col justify-between gap-4 transition-colors min-w-0"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -219,7 +271,7 @@ export default function ComplaintsPage() {
                     type="button"
                     onClick={() => setDeleteTarget(item)}
                     aria-label={`${t.complaints.deleteBtn} ${item.area}`}
-                    className="w-9 h-9 rounded-full hover:bg-emergency/15 text-secondary-text hover:text-emergency flex items-center justify-center shrink-0 cursor-pointer"
+                    className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full hover:bg-emergency/15 text-secondary-text hover:text-emergency flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -253,7 +305,7 @@ export default function ComplaintsPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedRecord(item)}
-                      className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                      className="min-h-[36px] px-2 text-xs font-medium text-primary hover:underline cursor-pointer"
                     >
                       View
                     </button>
@@ -292,7 +344,7 @@ export default function ComplaintsPage() {
                 type="button"
                 onClick={() => setSelectedRecord(null)}
                 aria-label="Close drawer"
-                className="w-9 h-9 rounded-full bg-surface-2 flex items-center justify-center text-white cursor-pointer"
+                className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-surface-2 flex items-center justify-center text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -376,7 +428,7 @@ export default function ComplaintsPage() {
       {/* Delete Confirmation Modal */}
       <ModalShell
         open={!!deleteTarget}
-        onClose={() => setDeleteTarget(null)}
+        onClose={() => !deleting && setDeleteTarget(null)}
         ariaLabel={t.complaints.deleteConfirmTitle}
         maxWidthClass="max-w-md"
       >
@@ -392,17 +444,19 @@ export default function ComplaintsPage() {
           <div className="flex justify-end gap-3">
             <button
               type="button"
+              disabled={deleting}
               onClick={() => setDeleteTarget(null)}
-              className="min-h-[44px] px-5 py-2.5 rounded-full bg-surface-2 text-sm text-white cursor-pointer"
+              className="min-h-[44px] px-5 py-2.5 rounded-full bg-surface-2 text-sm text-white cursor-pointer disabled:opacity-50"
             >
               {t.complaints.cancel}
             </button>
             <button
               type="button"
+              disabled={deleting}
               onClick={handleConfirmDelete}
-              className="min-h-[44px] px-6 py-2.5 rounded-full bg-emergency text-on-emergency text-sm font-semibold cursor-pointer"
+              className="min-h-[44px] px-6 py-2.5 rounded-full bg-emergency text-on-emergency text-sm font-semibold cursor-pointer disabled:opacity-60"
             >
-              {t.complaints.confirmDelete}
+              {deleting ? t.orbStates.connecting : t.complaints.confirmDelete}
             </button>
           </div>
         </div>

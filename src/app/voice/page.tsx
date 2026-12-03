@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
   ArrowLeft,
   ClipboardList,
   Keyboard,
+  Lock,
   Mic,
   MicOff,
   PhoneOff,
@@ -19,10 +21,18 @@ import { VoiceWaveform } from '@/components/voice/VoiceWaveform';
 import { TranscriptStream } from '@/components/voice/TranscriptStream';
 import { ComplaintDetailsPanel } from '@/components/complaint/ComplaintDetailsPanel';
 import { getDictionary } from '@/i18n';
-import { useAwazStore } from '@/store/useAwazStore';
+import { registerLiveSessionTeardown, useAwazStore } from '@/store/useAwazStore';
 import { agentService } from '@/services';
+import { ApiClientError } from '@/services/apiClient';
 import { MicLevelSource, SimulatedSpeechSource } from '@/services/audioSources';
 import { checkHazardInText, detectUrduScript } from '@/lib/hazard';
+import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
+import { GeminiLiveVoiceSession } from '@/lib/live/geminiLiveClient';
+import {
+  closeActiveLiveSession,
+  getActiveLiveSession,
+  setActiveLiveSession,
+} from '@/lib/live/activeSessionRef';
 import { runScenario, stopActiveScenario } from '@/services/scenarioRunner';
 
 function formatTimer(seconds: number): string {
@@ -34,6 +44,10 @@ function formatTimer(seconds: number): string {
 export default function VoiceAssistantPage() {
   const router = useRouter();
 
+  const user = useAwazStore((s) => s.user);
+  const authInitialized = useAwazStore((s) => s.authInitialized);
+  const usingMockFallback = useAwazStore((s) => s.usingMockFallback);
+  const setUsingMockFallback = useAwazStore((s) => s.setUsingMockFallback);
   const language = useAwazStore((s) => s.language);
   const setLanguage = useAwazStore((s) => s.setLanguage);
   const orbState = useAwazStore((s) => s.orbState);
@@ -49,6 +63,7 @@ export default function VoiceAssistantPage() {
   const setMicPermission = useAwazStore((s) => s.setMicPermission);
   const setMicModalOpen = useAwazStore((s) => s.setMicModalOpen);
   const connectionState = useAwazStore((s) => s.connectionState);
+  const setConnectionState = useAwazStore((s) => s.setConnectionState);
   const sessionActive = useAwazStore((s) => s.sessionActive);
   const setSessionActive = useAwazStore((s) => s.setSessionActive);
   const sessionSecondsElapsed = useAwazStore((s) => s.sessionSecondsElapsed);
@@ -62,22 +77,30 @@ export default function VoiceAssistantPage() {
   const setServiceUnavailable = useAwazStore((s) => s.setServiceUnavailable);
   const demoControlsOpen = useAwazStore((s) => s.demoControlsOpen);
   const setDemoControlsOpen = useAwazStore((s) => s.setDemoControlsOpen);
+  const addToast = useAwazStore((s) => s.addToast);
 
   const [typedInput, setTypedInput] = useState('');
   const [sendingText, setSendingText] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [orbSize, setOrbSize] = useState(290);
+  const [liveModeActive, setLiveModeActive] = useState(false);
+  const [scenarioPlaying, setScenarioPlaying] = useState(false);
 
   const micSourceRef = useRef<MicLevelSource | null>(null);
   const simSourceRef = useRef<SimulatedSpeechSource | null>(null);
+  const liveBootingRef = useRef(false);
   const t = getDictionary(language);
 
-  // Responsive orb size
+  const firebaseConfigured = isFirebaseBrowserConfigured();
+  const guestBlocked = firebaseConfigured && authInitialized && !user;
+
+  // Responsive orb size (320px–1920px)
   useEffect(() => {
     const resize = () => {
-      if (window.innerWidth < 640) setOrbSize(textMode ? 140 : 220);
+      if (window.innerWidth < 400) setOrbSize(textMode ? 120 : 185);
+      else if (window.innerWidth < 640) setOrbSize(textMode ? 140 : 215);
       else if (window.innerWidth < 1024) setOrbSize(textMode ? 180 : 270);
-      else setOrbSize(textMode ? 200 : 310);
+      else setOrbSize(textMode ? 200 : 300);
     };
     resize();
     window.addEventListener('resize', resize);
@@ -93,26 +116,173 @@ export default function VoiceAssistantPage() {
     return () => clearInterval(id);
   }, [sessionActive, tickSessionTimer]);
 
-  // Stop microphone tracks cleanly when leaving screen
-  useEffect(() => {
-    return () => {
-      stopActiveScenario();
-      micSourceRef.current?.stop();
-      micSourceRef.current = null;
-      simSourceRef.current?.stop();
-      simSourceRef.current = null;
-    };
+  // Helper to tear down all audio/live resources
+  const teardownAllAudio = useCallback(() => {
+    stopActiveScenario();
+    setScenarioPlaying(false);
+    closeActiveLiveSession();
+    setLiveModeActive(false);
+    liveBootingRef.current = false;
+    micSourceRef.current?.stop();
+    micSourceRef.current = null;
+    simSourceRef.current?.stop();
+    simSourceRef.current = null;
   }, []);
 
-  // Manage live MicLevelSource or SimulatedSpeechSource when sessionActive/orbState changes
+  // Register global teardown for signOut & 5-minute cap + cleanup on unmount / tab close
   useEffect(() => {
-    if (!sessionActive || textMode || isMuted || orbState === 'idle' || orbState === 'hazard') {
+    registerLiveSessionTeardown(teardownAllAudio);
+    const onUnload = () => teardownAllAudio();
+    window.addEventListener('beforeunload', onUnload);
+    window.addEventListener('pagehide', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      window.removeEventListener('pagehide', onUnload);
+      registerLiveSessionTeardown(null);
+      teardownAllAudio();
+    };
+  }, [teardownAllAudio]);
+
+  // Start real Gemini Live session when sessionActive && voice mode && authenticated & configured
+  const startRealLiveSession = useCallback(async () => {
+    if (
+      liveBootingRef.current ||
+      getActiveLiveSession() ||
+      scenarioPlaying ||
+      !firebaseConfigured ||
+      !user ||
+      usingMockFallback
+    ) {
+      return;
+    }
+
+    liveBootingRef.current = true;
+    setServiceUnavailable(false);
+    const session = new GeminiLiveVoiceSession((path) => router.push(path));
+    setActiveLiveSession(session);
+
+    try {
+      await session.start({ withMic: !textMode });
+      setLiveModeActive(true);
+    } catch (err) {
+      closeActiveLiveSession();
+      setActiveLiveSession(null);
+      setLiveModeActive(false);
+
+      if (err instanceof ApiClientError && err.code === 'NOT_CONFIGURED') {
+        // Server lacks Gemini or Admin credentials — fall back gracefully to Phase 1 mocks
+        setUsingMockFallback(true);
+        setConnectionState('connected');
+        setOrbState(textMode ? 'idle' : 'listening');
+        return;
+      }
+
+      if (
+        err instanceof ApiClientError &&
+        (err.code === 'GEMINI_QUOTA' || err.code === 'RATE_LIMITED' || err.status === 429)
+      ) {
+        setServiceUnavailable(true);
+        setConnectionState('unavailable');
+        setOrbState('error');
+        return;
+      }
+
+      const domName = err instanceof DOMException ? err.name : err instanceof Error ? err.message : '';
+      if (domName === 'NotFoundError' || domName === 'DevicesNotFoundError') {
+        setMicPermission('not-found');
+        setTextMode(true);
+        setMicModalOpen(true);
+        return;
+      }
+      if (domName === 'NotAllowedError' || domName === 'PermissionDeniedError') {
+        setMicPermission('denied');
+        setTextMode(true);
+        setMicModalOpen(true);
+        return;
+      }
+      if (domName === 'UNSUPPORTED_BROWSER') {
+        setMicPermission('unsupported');
+        setTextMode(true);
+        setMicModalOpen(true);
+        return;
+      }
+
+      setServiceUnavailable(true);
+      setConnectionState('unavailable');
+      setOrbState('error');
+      addToast({
+        type: 'error',
+        title: t.system.unavailableTitle,
+        description: err instanceof Error ? err.message : t.system.unavailableDesc,
+      });
+    } finally {
+      liveBootingRef.current = false;
+    }
+  }, [
+    addToast,
+    firebaseConfigured,
+    router,
+    scenarioPlaying,
+    setConnectionState,
+    setMicModalOpen,
+    setMicPermission,
+    setOrbState,
+    setServiceUnavailable,
+    setTextMode,
+    setUsingMockFallback,
+    t.system.unavailableDesc,
+    t.system.unavailableTitle,
+    textMode,
+    user,
+    usingMockFallback,
+  ]);
+
+  // Auto-boot Live voice when user arrives at /voice with sessionActive (after MicPermissionModal)
+  useEffect(() => {
+    if (
+      sessionActive &&
+      !textMode &&
+      !scenarioPlaying &&
+      firebaseConfigured &&
+      user &&
+      !usingMockFallback &&
+      !getActiveLiveSession() &&
+      !liveBootingRef.current
+    ) {
+      startRealLiveSession().catch(() => {});
+    }
+  }, [
+    firebaseConfigured,
+    scenarioPlaying,
+    sessionActive,
+    startRealLiveSession,
+    textMode,
+    user,
+    usingMockFallback,
+  ]);
+
+  // Mock / unconfigured fallback telemetry ONLY when Live audio pipeline is not running
+  useEffect(() => {
+    if (
+      liveModeActive ||
+      scenarioPlaying ||
+      !sessionActive ||
+      textMode ||
+      isMuted ||
+      orbState === 'idle' ||
+      orbState === 'hazard'
+    ) {
       micSourceRef.current?.stop();
       micSourceRef.current = null;
       return;
     }
 
-    if (orbState === 'listening' && micPermission === 'granted' && !micSourceRef.current) {
+    if (
+      (usingMockFallback || !firebaseConfigured) &&
+      orbState === 'listening' &&
+      micPermission === 'granted' &&
+      !micSourceRef.current
+    ) {
       const mic = new MicLevelSource();
       micSourceRef.current = mic;
       const unsub = mic.subscribe((lvl, freq) => {
@@ -129,20 +299,24 @@ export default function VoiceAssistantPage() {
       });
     }
   }, [
-    sessionActive,
-    textMode,
+    firebaseConfigured,
     isMuted,
-    orbState,
+    liveModeActive,
     micPermission,
+    orbState,
+    scenarioPlaying,
+    sessionActive,
     setAudioTelemetry,
+    setMicModalOpen,
     setMicPermission,
     setTextMode,
-    setMicModalOpen,
+    textMode,
+    usingMockFallback,
   ]);
 
-  // Simulated speech source during agent speaking
+  // Simulated speech telemetry ONLY when in mock fallback speaking state (not real Live output)
   useEffect(() => {
-    if (orbState !== 'speaking') {
+    if (liveModeActive || scenarioPlaying || orbState !== 'speaking') {
       simSourceRef.current?.stop();
       simSourceRef.current = null;
       return;
@@ -157,35 +331,71 @@ export default function VoiceAssistantPage() {
       sim.stop();
       simSourceRef.current = null;
     };
-  }, [orbState, setAudioTelemetry]);
+  }, [liveModeActive, orbState, scenarioPlaying, setAudioTelemetry]);
 
   const handleToggleMic = async () => {
+    if (guestBlocked) {
+      router.push('/signin?next=voice');
+      return;
+    }
+
     if (textMode) {
       setTextMode(false);
+      // If a live session wasn't started yet (or was text-only), start mic capture or reconnect
+      const active = getActiveLiveSession();
+      if (active) {
+        try {
+          await active.startMicrophoneCapture();
+          setIsMuted(false);
+        } catch {
+          setMicPermission('denied');
+          setTextMode(true);
+          setMicModalOpen(true);
+        }
+        return;
+      }
     }
 
     if (!sessionActive) {
-      if (micPermission === 'denied' || micPermission === 'not-found' || micPermission === 'unsupported') {
+      if (
+        micPermission === 'denied' ||
+        micPermission === 'not-found' ||
+        micPermission === 'unsupported'
+      ) {
         setMicModalOpen(true);
         return;
       }
       setSessionActive(true);
       setOrbState('connecting');
-      setTimeout(() => {
-        if (useAwazStore.getState().orbState === 'connecting') {
-          useAwazStore.getState().setOrbState('listening');
-        }
-      }, 650);
+
+      if (firebaseConfigured && user && !usingMockFallback) {
+        await startRealLiveSession();
+      } else {
+        setTimeout(() => {
+          if (useAwazStore.getState().orbState === 'connecting') {
+            useAwazStore.getState().setOrbState('listening');
+          }
+        }, 650);
+      }
       return;
     }
 
-    setIsMuted(!isMuted);
+    const nextMuted = !isMuted;
+    setIsMuted(nextMuted);
+    getActiveLiveSession()?.setMuted(nextMuted);
+  };
+
+  const handleToggleTextMode = () => {
+    const nextTextMode = !textMode;
+    setTextMode(nextTextMode);
+    if (nextTextMode) {
+      getActiveLiveSession()?.setMuted(true);
+      setIsMuted(true);
+    }
   };
 
   const handleEndCall = () => {
-    stopActiveScenario();
-    micSourceRef.current?.stop();
-    micSourceRef.current = null;
+    teardownAllAudio();
     setSessionActive(false);
     setOrbState('idle');
     setAudioTelemetry(0, new Array(40).fill(0));
@@ -194,6 +404,10 @@ export default function VoiceAssistantPage() {
 
   const handleSendText = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (guestBlocked) {
+      router.push('/signin?next=voice');
+      return;
+    }
     const text = typedInput.trim();
     if (!text || sendingText) return;
 
@@ -206,6 +420,13 @@ export default function VoiceAssistantPage() {
     if (hazard.hazard) {
       updateFields({ hazardDetected: true, hazardNote: hazard.matchedTerm });
       setHazardOverlayOpen(true);
+      return;
+    }
+
+    // If a live Gemini WebSocket session is open, send typed turn in-session
+    const activeLive = getActiveLiveSession();
+    if (activeLive && liveModeActive) {
+      activeLive.sendTextTurn(text);
       return;
     }
 
@@ -241,7 +462,15 @@ export default function VoiceAssistantPage() {
         if (res.readyForReview) {
           router.push('/review');
         }
-      }, 2200);
+      }, 1800);
+    } catch (err) {
+      setOrbState('error');
+      addToast({
+        type: 'error',
+        title: t.system.unavailableTitle,
+        description:
+          err instanceof Error ? err.message : 'Could not reach the assistant. Please retry.',
+      });
     } finally {
       setSendingText(false);
     }
@@ -260,24 +489,85 @@ export default function VoiceAssistantPage() {
       ? 'text-secondary-text'
       : 'text-primary';
 
+  // Guest gate when Firebase Auth IS configured and user is signed out
+  if (guestBlocked) {
+    return (
+      <main className="min-h-[100dvh] w-full flex flex-col items-center justify-center px-4 py-12 bg-page">
+        <div className="w-full max-w-md rounded-[28px] bg-surface border border-white/[0.08] p-6 sm:p-8 flex flex-col items-center text-center gap-5">
+          <div className="w-14 h-14 rounded-full bg-primary/15 border border-primary/35 text-primary flex items-center justify-center">
+            <Lock className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="font-heading text-2xl font-light text-white">
+              {t.signin.title}
+            </h1>
+            <p className="text-sm text-secondary-text mt-2 leading-relaxed">
+              {t.signin.subtitle}
+            </p>
+          </div>
+          <div className="w-full flex flex-col gap-3">
+            <Link
+              href="/signin?next=voice"
+              className="min-h-[48px] w-full px-6 py-3 rounded-full bg-primary hover:bg-primary-bright text-on-primary text-sm font-semibold inline-flex items-center justify-center gap-2"
+            >
+              {t.nav.signIn}
+            </Link>
+            <Link
+              href="/"
+              className="min-h-[48px] w-full px-6 py-3 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-sm font-medium text-white inline-flex items-center justify-center"
+            >
+              {t.voice.back}
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   return (
-    <div className="min-h-[100dvh] w-full flex flex-col justify-between bg-page">
-      {/* Minimal Voice Header */}
-      <header className="relative z-30 w-full border-b border-white/[0.08] px-4 sm:px-8 py-3.5">
-        <div className="w-full max-w-[1340px] mx-auto flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => router.push('/')}
-            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-full bg-surface hover:bg-surface-2 border border-white/[0.08] text-sm font-medium text-white transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">{t.voice.back}</span>
-          </button>
+    <div className="min-h-[100dvh] w-full flex flex-col justify-between bg-page overflow-x-hidden">
+      {/* Minimal Voice Header — Logo mark + app name only (no tagline) + session telemetry */}
+      <header className="relative z-30 w-full border-b border-white/[0.08] px-3 sm:px-8 py-3">
+        <div className="w-full max-w-[1340px] mx-auto flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                teardownAllAudio();
+                router.push('/');
+              }}
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-2 px-3 sm:px-4 py-2 rounded-full bg-surface hover:bg-surface-2 border border-white/[0.08] text-sm font-medium text-white transition-colors cursor-pointer shrink-0"
+              aria-label={t.voice.back}
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">{t.voice.back}</span>
+            </button>
+
+            <Link
+              href="/"
+              className="hidden md:flex items-center gap-2.5 pl-1 pr-2 py-1 rounded-full focus-visible:outline-2 focus-visible:outline-primary shrink-0"
+            >
+              <span className="w-8 h-8 rounded-full bg-surface border border-white/10 flex items-center justify-center">
+                <svg className="w-4 h-4 text-primary" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M4 12H7L9.5 6L13 18L15.5 10L17.5 12H20"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
+              <span className="font-heading text-base font-semibold text-white">
+                {t.appName}
+              </span>
+            </Link>
+          </div>
 
           {/* Center Status + 5-min Cap Timer */}
-          <div className="flex flex-col items-center gap-0.5">
+          <div className="flex flex-col items-center gap-0.5 min-w-0">
             <div className="flex items-center gap-2">
-              <span className="px-3 py-1 rounded-full bg-primary text-on-primary text-xs font-semibold">
+              <span className="md:hidden px-2.5 py-0.5 rounded-full bg-primary text-on-primary text-[11px] font-semibold truncate max-w-[110px]">
                 {t.appName}
               </span>
               <span className="text-xs font-mono text-secondary-text tabular-nums">
@@ -299,7 +589,7 @@ export default function VoiceAssistantPage() {
           </div>
 
           {/* Right: Language + Mobile Details Button + Demo Toggle */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div className="hidden sm:flex items-center bg-surface border border-white/[0.08] rounded-full p-0.5">
               <button
                 type="button"
@@ -324,10 +614,10 @@ export default function VoiceAssistantPage() {
             <button
               type="button"
               onClick={() => setMobileSheetOpen(true)}
-              className="lg:hidden min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-surface border border-white/[0.08] text-xs font-medium text-white cursor-pointer"
+              className="lg:hidden min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-surface border border-white/[0.08] text-xs font-medium text-white cursor-pointer"
             >
               <ClipboardList className="w-4 h-4 text-primary" />
-              <span>{t.voice.viewDetails}</span>
+              <span className="hidden xs:inline sm:inline">{t.voice.viewDetails}</span>
               <span className="px-1.5 py-0.5 rounded-full bg-primary text-on-primary text-[10px] font-bold">
                 {filledCount}
               </span>
@@ -337,7 +627,7 @@ export default function VoiceAssistantPage() {
               type="button"
               onClick={() => setDemoControlsOpen(!demoControlsOpen)}
               aria-label="Toggle Demo Controls"
-              className="min-h-[44px] w-10 h-10 rounded-full bg-surface hover:bg-surface-2 border border-white/[0.08] flex items-center justify-center text-primary cursor-pointer"
+              className="min-h-[44px] min-w-[44px] w-11 h-11 rounded-full bg-surface hover:bg-surface-2 border border-white/[0.08] flex items-center justify-center text-primary cursor-pointer"
             >
               <SlidersHorizontal className="w-4 h-4" />
             </button>
@@ -347,7 +637,14 @@ export default function VoiceAssistantPage() {
 
       {/* Main Content Grid: Voice / Chat Centerpiece + Desktop Details Panel */}
       <main className="flex-1 w-[92%] max-w-[1340px] mx-auto py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-        <section className="lg:col-span-8 flex flex-col items-center justify-between gap-4 min-h-[62dvh]">
+        <section className="lg:col-span-8 flex flex-col items-center justify-between gap-4 min-h-[60dvh] min-w-0">
+          {/* Dev-only Mock Fallback Notice */}
+          {usingMockFallback && process.env.NODE_ENV !== 'production' && (
+            <div className="px-3.5 py-1.5 rounded-full bg-surface border border-lavender/30 text-[11px] text-lavender">
+              Mock fallback active (configure .env.local for live Gemini & Firebase)
+            </div>
+          )}
+
           {/* Service Unavailable State */}
           {serviceUnavailable && (
             <div
@@ -371,7 +668,7 @@ export default function VoiceAssistantPage() {
                   setServiceUnavailable(false);
                   setTextMode(true);
                 }}
-                className="min-h-[40px] px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-semibold shrink-0 cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-semibold shrink-0 cursor-pointer"
               >
                 {t.system.useTextFallback}
               </button>
@@ -395,22 +692,38 @@ export default function VoiceAssistantPage() {
           </div>
 
           {/* Transcript or Empty Prompt */}
-          <div className="w-full max-w-2xl flex flex-col gap-3">
+          <div className="w-full max-w-2xl flex flex-col gap-3 min-w-0">
             {transcript.length === 0 ? (
               <div className="rounded-2xl bg-surface/70 border border-white/[0.08] p-4 text-center flex flex-col items-center gap-3">
                 <p className="text-sm text-secondary-text">{t.voice.clearPrompt}</p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={() => runScenario('A', (path) => router.push(path))}
-                    className="min-h-[40px] px-4 py-1.5 rounded-full bg-primary/15 border border-primary/40 text-primary text-xs font-medium hover:bg-primary/25 transition-colors cursor-pointer"
+                    onClick={() => {
+                      closeActiveLiveSession();
+                      setLiveModeActive(false);
+                      setScenarioPlaying(true);
+                      runScenario('A', (path) => {
+                        setScenarioPlaying(false);
+                        router.push(path);
+                      });
+                    }}
+                    className="min-h-[44px] px-4 py-2 rounded-full bg-primary/15 border border-primary/40 text-primary text-xs font-medium hover:bg-primary/25 transition-colors cursor-pointer"
                   >
                     Play Demo: Outage Report
                   </button>
                   <button
                     type="button"
-                    onClick={() => runScenario('B', (path) => router.push(path))}
-                    className="min-h-[40px] px-4 py-1.5 rounded-full bg-emergency/15 border border-emergency/40 text-emergency text-xs font-medium hover:bg-emergency/25 transition-colors cursor-pointer"
+                    onClick={() => {
+                      closeActiveLiveSession();
+                      setLiveModeActive(false);
+                      setScenarioPlaying(true);
+                      runScenario('B', (path) => {
+                        setScenarioPlaying(false);
+                        router.push(path);
+                      });
+                    }}
+                    className="min-h-[44px] px-4 py-2 rounded-full bg-emergency/15 border border-emergency/40 text-emergency text-xs font-medium hover:bg-emergency/25 transition-colors cursor-pointer"
                   >
                     Play Demo: Sparking Wire Hazard
                   </button>
@@ -435,7 +748,7 @@ export default function VoiceAssistantPage() {
                       key={prompt}
                       type="button"
                       onClick={() => setTypedInput(prompt)}
-                      className="px-3 py-1.5 rounded-full bg-surface border border-white/[0.08] hover:border-primary text-xs text-white/90 transition-colors cursor-pointer"
+                      className="min-h-[36px] px-3 py-1.5 rounded-full bg-surface border border-white/[0.08] hover:border-primary text-xs text-white/90 transition-colors cursor-pointer"
                     >
                       {prompt}
                     </button>
@@ -450,16 +763,18 @@ export default function VoiceAssistantPage() {
                     value={typedInput}
                     onChange={(e) => setTypedInput(e.target.value)}
                     placeholder={t.voice.typePlaceholder}
-                    className="flex-1 bg-transparent text-sm sm:text-base text-white placeholder:text-secondary-text focus:outline-none min-h-[44px]"
+                    className="flex-1 min-w-0 bg-transparent text-sm sm:text-base text-white placeholder:text-secondary-text focus:outline-none min-h-[44px]"
                   />
                   <button
                     type="submit"
                     disabled={!typedInput.trim() || sendingText}
                     aria-label={t.voice.send}
-                    className="min-h-[44px] px-5 py-2 rounded-full bg-primary hover:bg-primary-bright text-on-primary text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    className="min-h-[44px] px-4 sm:px-5 py-2 rounded-full bg-primary hover:bg-primary-bright text-on-primary text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
                   >
                     <Send className="w-4 h-4" />
-                    <span className="hidden sm:inline">{t.voice.send}</span>
+                    <span className="hidden sm:inline">
+                      {sendingText ? t.orbStates.thinking : t.voice.send}
+                    </span>
                   </button>
                 </form>
               </div>
@@ -468,7 +783,7 @@ export default function VoiceAssistantPage() {
         </section>
 
         {/* Right Column: Desktop Structured Complaint Details Panel */}
-        <div className="lg:col-span-4">
+        <div className="lg:col-span-4 min-w-0">
           <ComplaintDetailsPanel
             mobileSheetOpen={mobileSheetOpen}
             onCloseMobileSheet={() => setMobileSheetOpen(false)}
@@ -482,7 +797,7 @@ export default function VoiceAssistantPage() {
           {/* Toggle Keyboard / Voice Mode */}
           <button
             type="button"
-            onClick={() => setTextMode(!textMode)}
+            onClick={handleToggleTextMode}
             aria-label={textMode ? t.voice.switchToVoice : t.voice.switchToKeyboard}
             className={`min-w-[52px] min-h-[52px] rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
               textMode
@@ -503,7 +818,7 @@ export default function VoiceAssistantPage() {
               whileTap={{ scale: 0.94 }}
               onClick={handleToggleMic}
               aria-label={isMuted ? t.voice.unmute : t.voice.mute}
-              className={`relative w-18 h-18 rounded-full flex items-center justify-center shadow-xl transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary ${
+              className={`relative w-[72px] h-[72px] rounded-full flex items-center justify-center shadow-xl transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary ${
                 isMuted
                   ? 'bg-surface-2 text-secondary-text border border-white/15'
                   : 'bg-primary hover:bg-primary-bright text-on-primary shadow-[0_0_32px_rgba(199,255,50,0.4)]'

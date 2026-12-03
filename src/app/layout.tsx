@@ -31,6 +31,19 @@ export const metadata: Metadata = {
   title: 'Awaz-e-Shehr — Voice AI Electricity Complaint Assistant',
   description:
     'Independent voice-first AI assistant for Karachi electricity customers. Speak in Urdu or English, review every detail, and approve before sending.',
+  manifest: '/manifest.webmanifest',
+  icons: {
+    icon: [
+      { url: '/icons/icon.svg', type: 'image/svg+xml' },
+      { url: '/icons/icon-192x192.png', sizes: '192x192', type: 'image/png' },
+    ],
+    apple: '/icons/icon-192x192.png',
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Awaz-e-Shehr',
+  },
   openGraph: {
     title: 'Awaz-e-Shehr — Voice AI Electricity Complaint Assistant',
     description:

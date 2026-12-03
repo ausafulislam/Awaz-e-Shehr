@@ -1,30 +1,31 @@
 export type ChannelId = 'ke_email' | 'ke_whatsapp';
 
-export interface DirectoryEntry {
+export interface PublicDirectoryChannel {
   id: ChannelId;
   label: string;
   labelUr: string;
-  value: string;
   description: string;
 }
 
 /**
- * Single source of truth for demo contact values.
- * UI displays labels; agent tools only reference channel IDs.
+ * Browser-safe channel metadata.
+ * Raw email addresses and phone numbers live strictly in src/lib/server/directory.ts.
  */
-export const CONTACT_DIRECTORY: Record<ChannelId, DirectoryEntry> = {
+export const PUBLIC_DIRECTORY_CHANNELS: Record<ChannelId, PublicDirectoryChannel> = {
   ke_email: {
     id: 'ke_email',
     label: 'Complaint email',
     labelUr: 'شکایتی ای میل',
-    value: 'ausafkhan7777@gmail.com',
-    description: 'Demo inbox used during testing so no real complaints are sent to K-Electric.',
+    description: 'Configured email reporting channel (sent from your Gmail after approval).',
   },
   ke_whatsapp: {
     id: 'ke_whatsapp',
     label: 'Complaint WhatsApp',
     labelUr: 'شکایتی واٹس ایپ',
-    value: '923713920266',
-    description: 'Demo WhatsApp number formatted for click-to-chat.',
+    description: 'Configured WhatsApp click-to-chat reporting channel.',
   },
 };
+
+// Backwards-compatible alias for Phase 1 components reading labels only
+export type DirectoryEntry = PublicDirectoryChannel;
+export const CONTACT_DIRECTORY = PUBLIC_DIRECTORY_CHANNELS;

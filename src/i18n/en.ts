@@ -7,11 +7,14 @@ export interface TranslationDictionary {
   nav: {
     home: string;
     voice: string;
+    voiceAssistant: string;
     complaints: string;
     help: string;
     settings: string;
     signIn: string;
     signOut: string;
+    menu: string;
+    closeMenu: string;
   };
   landing: {
     heroTitle: string;
@@ -46,6 +49,8 @@ export interface TranslationDictionary {
       title: string;
       desc: string;
     }[];
+    saveTranscriptLabel: string;
+    saveTranscriptDesc: string;
     agree: string;
     cancel: string;
   };
@@ -214,6 +219,8 @@ export interface TranslationDictionary {
     gmailScopeLabel: string;
     disconnectBtn: string;
     connectBtn: string;
+    revokeNote: string;
+    revokeLinkLabel: string;
     dataTitle: string;
     deleteAllBtn: string;
     signOutBtn: string;
@@ -242,11 +249,14 @@ export const en: TranslationDictionary = {
   nav: {
     home: 'Home',
     voice: 'Voice',
+    voiceAssistant: 'Voice Assistant',
     complaints: 'My Complaints',
-    help: 'Help',
+    help: 'Help & Privacy',
     settings: 'Settings',
     signIn: 'Sign in',
     signOut: 'Sign out',
+    menu: 'Open navigation menu',
+    closeMenu: 'Close navigation menu',
   },
   landing: {
     heroTitle: 'Your electricity problem. Sorted by voice.',
@@ -311,6 +321,8 @@ export const en: TranslationDictionary = {
         desc: 'Nothing is ever emailed or opened in WhatsApp without your explicit tap on Approve and Send.',
       },
     ],
+    saveTranscriptLabel: 'Save conversation transcript',
+    saveTranscriptDesc: 'Optional (off by default). Saves the text transcript with your complaint history.',
     agree: 'Agree & continue',
     cancel: 'Cancel',
   },
@@ -513,13 +525,15 @@ export const en: TranslationDictionary = {
     reduceMotionDesc: 'Slows orb flow and simplifies transitions across all screens.',
     demoModeTitle: 'Demo Mode',
     demoModeDesc:
-      'Active in Phase 1. All AI scenarios, Google sign-in, Gmail send, and complaint storage run against swappable mock services and demo contacts.',
+      'In demo mode, complaints go to configured demo test contacts rather than K-Electric.',
     googleTitle: 'Google & Gmail Connection',
     googleConnected: 'Connected',
     googleDisconnected: 'Not connected',
     gmailScopeLabel: 'Gmail compose permission (only used after you approve)',
     disconnectBtn: 'Disconnect Gmail',
     connectBtn: 'Connect Google',
+    revokeNote: 'Disconnecting clears your session token here. To permanently revoke app access, visit your Google Account permissions:',
+    revokeLinkLabel: 'Manage Google Account permissions',
     dataTitle: 'Data & Account',
     deleteAllBtn: 'Delete all data',
     signOutBtn: 'Sign out',

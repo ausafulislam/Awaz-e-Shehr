@@ -3,7 +3,9 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  AlertCircle,
   CheckCircle2,
+  ExternalLink,
   Globe,
   Info,
   LogOut,
@@ -12,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { getDictionary } from '@/i18n';
+import { AuthFlowError } from '@/services/realAuthService';
 import { useAwazStore } from '@/store/useAwazStore';
 import { ModalShell } from '@/components/ui/ModalShell';
 
@@ -31,14 +34,124 @@ export default function SettingsPage() {
   const addToast = useAwazStore((s) => s.addToast);
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
+  const [gmailBusy, setGmailBusy] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [disconnectedHint, setDisconnectedHint] = useState(false);
+  const [inlineError, setInlineError] = useState<{
+    message: string;
+    showRedirectRetry?: boolean;
+  } | null>(null);
 
   const t = getDictionary(language);
+
+  const handleConnectGoogle = async (useRedirect = false) => {
+    setInlineError(null);
+    setAuthBusy(true);
+    try {
+      const profile = await signInDemo({ useRedirect });
+      addToast({ type: 'success', title: `Signed in as ${profile.displayName}` });
+    } catch (err) {
+      if (err instanceof AuthFlowError) {
+        setInlineError({
+          message: err.message,
+          showRedirectRetry: err.code === 'POPUP_BLOCKED',
+        });
+      } else {
+        setInlineError({
+          message: 'Could not complete Google sign-in. Please try again.',
+        });
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleConnectGmail = async (useRedirect = false) => {
+    setInlineError(null);
+    setGmailBusy(true);
+    try {
+      const ok = await connectGmail({ useRedirect });
+      if (ok) {
+        setDisconnectedHint(false);
+        addToast({ type: 'success', title: 'Gmail connected' });
+      }
+    } catch (err) {
+      if (err instanceof AuthFlowError) {
+        setInlineError({
+          message: err.message,
+          showRedirectRetry: err.code === 'POPUP_BLOCKED',
+        });
+      } else {
+        setInlineError({
+          message: 'Could not connect Gmail permission. Please try again.',
+        });
+      }
+    } finally {
+      setGmailBusy(false);
+    }
+  };
+
+  const handleDisconnectGmail = async () => {
+    setInlineError(null);
+    setGmailBusy(true);
+    try {
+      await disconnectGmail();
+      setDisconnectedHint(true);
+      addToast({ type: 'info', title: 'Gmail disconnected from this session' });
+    } finally {
+      setGmailBusy(false);
+    }
+  };
+
+  const handleDeleteAll = async () => {
+    setInlineError(null);
+    setDeletingAll(true);
+    try {
+      await deleteAllUserData();
+      setConfirmDeleteOpen(false);
+      addToast({ type: 'success', title: 'All saved data deleted' });
+    } catch (err) {
+      setConfirmDeleteOpen(false);
+      setInlineError({
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Could not delete your saved data right now. Please try again.',
+      });
+    } finally {
+      setDeletingAll(false);
+    }
+  };
 
   return (
     <main className="w-[92%] max-w-5xl mx-auto py-6 sm:py-10 flex flex-col gap-6">
       <h1 className="font-heading text-3xl sm:text-4xl font-light text-white">
         {t.settings.title}
       </h1>
+
+      {inlineError && (
+        <div
+          role="alert"
+          className="rounded-[24px] bg-emergency/10 border border-emergency/45 p-4 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <AlertCircle className="w-5 h-5 text-emergency shrink-0 mt-0.5" />
+            <p className="text-sm text-white">{inlineError.message}</p>
+          </div>
+          {inlineError.showRedirectRetry && (
+            <button
+              type="button"
+              onClick={() =>
+                user ? handleConnectGmail(true) : handleConnectGoogle(true)
+              }
+              className="min-h-[44px] px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+            >
+              Continue via Redirect
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {/* Language & RTL */}
@@ -130,9 +243,9 @@ export default function SettingsPage() {
 
           {user ? (
             <div className="rounded-2xl bg-surface-2 border border-white/[0.08] p-4 flex flex-col gap-3">
-              <div>
-                <p className="text-sm font-medium text-white">{user.displayName}</p>
-                <p className="text-xs text-secondary-text">{user.email}</p>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-white truncate">{user.displayName}</p>
+                <p className="text-xs text-secondary-text truncate">{user.email}</p>
                 <p className="text-xs text-secondary-text mt-1">
                   {t.settings.gmailScopeLabel}
                 </p>
@@ -140,37 +253,46 @@ export default function SettingsPage() {
               {user.gmailConnected ? (
                 <button
                   type="button"
-                  onClick={async () => {
-                    await disconnectGmail();
-                    addToast({ type: 'info', title: 'Gmail disconnected' });
-                  }}
-                  className="min-h-[44px] w-full px-4 py-2 rounded-full bg-surface border border-white/10 text-xs font-medium text-emergency hover:bg-emergency/10 cursor-pointer"
+                  disabled={gmailBusy}
+                  onClick={handleDisconnectGmail}
+                  className="min-h-[44px] w-full px-4 py-2 rounded-full bg-surface border border-white/10 text-xs font-medium text-emergency hover:bg-emergency/10 cursor-pointer disabled:opacity-60"
                 >
-                  {t.settings.disconnectBtn}
+                  {gmailBusy ? t.orbStates.connecting : t.settings.disconnectBtn}
                 </button>
               ) : (
                 <button
                   type="button"
-                  onClick={async () => {
-                    await connectGmail();
-                    addToast({ type: 'success', title: 'Gmail connected' });
-                  }}
-                  className="min-h-[44px] w-full px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+                  disabled={gmailBusy}
+                  onClick={() => handleConnectGmail(false)}
+                  className="min-h-[44px] w-full px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-60"
                 >
-                  {t.settings.connectBtn}
+                  {gmailBusy ? t.orbStates.connecting : t.settings.connectBtn}
                 </button>
+              )}
+
+              {(disconnectedHint || !user.gmailConnected) && (
+                <div className="rounded-xl bg-surface/80 border border-white/[0.06] p-3 text-xs text-secondary-text flex flex-col gap-1.5">
+                  <p className="leading-relaxed">{t.settings.revokeNote}</p>
+                  <a
+                    href="https://myaccount.google.com/permissions"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-primary hover:underline font-medium"
+                  >
+                    <span>{t.settings.revokeLinkLabel}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
               )}
             </div>
           ) : (
             <button
               type="button"
-              onClick={async () => {
-                const profile = await signInDemo();
-                addToast({ type: 'success', title: `Signed in as ${profile.displayName}` });
-              }}
-              className="min-h-[48px] w-full px-5 py-3 rounded-full bg-primary text-on-primary text-sm font-semibold cursor-pointer"
+              disabled={authBusy}
+              onClick={() => handleConnectGoogle(false)}
+              className="min-h-[48px] w-full px-5 py-3 rounded-full bg-primary text-on-primary text-sm font-semibold cursor-pointer disabled:opacity-60"
             >
-              {t.settings.connectBtn}
+              {authBusy ? t.orbStates.connecting : t.settings.connectBtn}
             </button>
           )}
         </section>
@@ -196,8 +318,9 @@ export default function SettingsPage() {
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
+              disabled={deletingAll}
               onClick={() => setConfirmDeleteOpen(true)}
-              className="min-h-[48px] px-5 py-2.5 rounded-full bg-emergency/15 hover:bg-emergency/25 border border-emergency/40 text-emergency text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+              className="min-h-[48px] px-5 py-2.5 rounded-full bg-emergency/15 hover:bg-emergency/25 border border-emergency/40 text-emergency text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
             >
               <Trash2 className="w-4 h-4" />
               <span>{t.settings.deleteAllBtn}</span>
@@ -206,12 +329,14 @@ export default function SettingsPage() {
             {user && (
               <button
                 type="button"
+                disabled={authBusy}
                 onClick={async () => {
+                  setAuthBusy(true);
                   await signOut();
                   addToast({ type: 'info', title: 'Signed out' });
                   router.push('/');
                 }}
-                className="min-h-[48px] px-5 py-2.5 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-white text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+                className="min-h-[48px] px-5 py-2.5 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-white text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 <LogOut className="w-4 h-4" />
                 <span>{t.settings.signOutBtn}</span>
@@ -223,7 +348,7 @@ export default function SettingsPage() {
 
       <ModalShell
         open={confirmDeleteOpen}
-        onClose={() => setConfirmDeleteOpen(false)}
+        onClose={() => !deletingAll && setConfirmDeleteOpen(false)}
         ariaLabel={t.settings.deleteAllBtn}
         maxWidthClass="max-w-md"
       >
@@ -237,21 +362,19 @@ export default function SettingsPage() {
           <div className="flex justify-end gap-3">
             <button
               type="button"
+              disabled={deletingAll}
               onClick={() => setConfirmDeleteOpen(false)}
-              className="min-h-[44px] px-5 py-2.5 rounded-full bg-surface-2 text-sm text-white cursor-pointer"
+              className="min-h-[44px] px-5 py-2.5 rounded-full bg-surface-2 text-sm text-white cursor-pointer disabled:opacity-50"
             >
               {t.complaints.cancel}
             </button>
             <button
               type="button"
-              onClick={async () => {
-                await deleteAllUserData();
-                setConfirmDeleteOpen(false);
-                addToast({ type: 'success', title: 'All saved data deleted' });
-              }}
-              className="min-h-[44px] px-6 py-2.5 rounded-full bg-emergency text-on-emergency text-sm font-semibold cursor-pointer"
+              disabled={deletingAll}
+              onClick={handleDeleteAll}
+              className="min-h-[44px] px-6 py-2.5 rounded-full bg-emergency text-on-emergency text-sm font-semibold cursor-pointer disabled:opacity-60"
             >
-              {t.complaints.confirmDelete}
+              {deletingAll ? t.orbStates.connecting : t.complaints.confirmDelete}
             </button>
           </div>
         </div>

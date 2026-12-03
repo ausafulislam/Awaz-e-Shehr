@@ -1,11 +1,8 @@
-import { CONTACT_DIRECTORY } from '@/config/directory';
 import type { IWhatsappService } from './interfaces';
 
 export const mockWhatsappService: IWhatsappService = {
-  buildClickToChatUrl({ channelId, text }) {
-    const entry = CONTACT_DIRECTORY[channelId];
-    const cleanNumber = entry.value.replace(/[^\d]/g, '');
-    return `https://wa.me/${cleanNumber}?text=${encodeURIComponent(text)}`;
+  buildClickToChatUrl({ text }) {
+    return `https://wa.me/?text=${encodeURIComponent(text)}`;
   },
 
   async openWhatsApp({ channelId, text }) {

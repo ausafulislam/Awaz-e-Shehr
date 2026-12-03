@@ -1,7 +1,7 @@
 export * from './interfaces';
-export { mockAgentService as agentService } from './mockAgentService';
-export { mockAuthService as authService } from './mockAuthService';
-export { mockGmailService as gmailService } from './mockGmailService';
-export { mockWhatsappService as whatsappService } from './mockWhatsappService';
-export { mockComplaintsService as complaintsService } from './mockComplaintsService';
-export { mockDirectoryService as directoryService } from './mockDirectoryService';
+export { realAgentService as agentService } from './realAgentService';
+export { realAuthService as authService } from './realAuthService';
+export { realGmailService as gmailService } from './realGmailService';
+export { realWhatsappService as whatsappService } from './realWhatsappService';
+export { realComplaintsService as complaintsService } from './realComplaintsService';
+export { realDirectoryService as directoryService } from './realDirectoryService';

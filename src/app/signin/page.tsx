@@ -1,33 +1,56 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { AlertCircle, CheckCircle2, ShieldAlert, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ExternalLink, ShieldAlert, XCircle } from 'lucide-react';
 import { getDictionary } from '@/i18n';
 import { useAwazStore } from '@/store/useAwazStore';
+import { AuthFlowError, type AuthErrorCode } from '@/services/realAuthService';
 
 function SignInContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextIntent = searchParams.get('next');
+  const reason = searchParams.get('reason');
 
   const language = useAwazStore((s) => s.language);
+  const user = useAwazStore((s) => s.user);
   const signInDemo = useAwazStore((s) => s.signInDemo);
   const setConsentModalOpen = useAwazStore((s) => s.setConsentModalOpen);
   const setTextMode = useAwazStore((s) => s.setTextMode);
   const addToast = useAwazStore((s) => s.addToast);
 
   const [loading, setLoading] = useState(false);
-  const [cancelledError, setCancelledError] = useState(false);
+  const [authError, setAuthError] = useState<{ code: AuthErrorCode; message: string } | null>(
+    reason === 'expired'
+      ? {
+          code: 'SESSION_EXPIRED',
+          message: 'Your session expired. Please sign in with Google again to continue.',
+        }
+      : null
+  );
 
   const t = getDictionary(language);
 
-  const handleGoogleSignIn = async () => {
-    setCancelledError(false);
+  useEffect(() => {
+    if (!user) return;
+    if (nextIntent === 'text') {
+      setTextMode(true);
+      setConsentModalOpen(true);
+      router.replace('/');
+    } else if (nextIntent === 'voice') {
+      setTextMode(false);
+      setConsentModalOpen(true);
+      router.replace('/');
+    }
+  }, [user, nextIntent, router, setConsentModalOpen, setTextMode]);
+
+  const handleGoogleSignIn = async (useRedirect = false) => {
+    setAuthError(null);
     setLoading(true);
     try {
-      const profile = await signInDemo();
+      const profile = await signInDemo({ useRedirect });
       addToast({
         type: 'success',
         title: `Signed in as ${profile.displayName}`,
@@ -44,8 +67,12 @@ function SignInContent() {
       } else {
         router.push('/');
       }
-    } catch {
-      setCancelledError(true);
+    } catch (err) {
+      if (err instanceof AuthFlowError) {
+        setAuthError({ code: err.code, message: err.message });
+      } else {
+        setAuthError({ code: 'CANCELLED', message: t.signin.cancelledError });
+      }
     } finally {
       setLoading(false);
     }
@@ -64,13 +91,36 @@ function SignInContent() {
 
       {/* Main Auth Card */}
       <div className="w-full max-w-xl rounded-[28px] bg-surface border border-white/[0.08] p-6 sm:p-8 flex flex-col gap-6 shadow-2xl">
-        {cancelledError && (
+        {authError && (
           <div
             role="alert"
-            className="rounded-2xl bg-page border border-emergency/60 p-4 flex items-start gap-3"
+            className="rounded-2xl bg-page border border-emergency/60 p-4 flex flex-col gap-3"
           >
-            <AlertCircle className="w-5 h-5 text-emergency shrink-0 mt-0.5" />
-            <p className="text-sm text-white">{t.signin.cancelledError}</p>
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-emergency shrink-0 mt-0.5" />
+              <div className="text-sm text-white">
+                <p className="font-medium">
+                  {authError.code === 'POPUP_BLOCKED'
+                    ? 'Sign-in popup was blocked'
+                    : authError.code === 'SESSION_EXPIRED'
+                    ? 'Session expired'
+                    : authError.code === 'GMAIL_SCOPE_REFUSED'
+                    ? 'Gmail permission was declined'
+                    : 'Sign-in not completed'}
+                </p>
+                <p className="text-xs text-secondary-text mt-1">{authError.message}</p>
+              </div>
+            </div>
+            {authError.code === 'POPUP_BLOCKED' && (
+              <button
+                type="button"
+                onClick={() => handleGoogleSignIn(true)}
+                className="min-h-[44px] self-start px-4 py-2 rounded-full bg-surface-2 hover:bg-white/10 border border-white/15 text-xs font-medium text-primary inline-flex items-center gap-2 cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Continue with full-page redirect</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -78,7 +128,7 @@ function SignInContent() {
           type="button"
           disabled={loading}
           whileTap={{ scale: 0.97 }}
-          onClick={handleGoogleSignIn}
+          onClick={() => handleGoogleSignIn(false)}
           className="min-h-[54px] w-full px-6 py-3.5 rounded-full bg-white hover:bg-white/90 text-on-primary font-semibold text-base inline-flex items-center justify-center gap-3 transition-shadow hover:shadow-[0_0_24px_rgba(255,255,255,0.2)] disabled:opacity-60 cursor-pointer"
         >
           <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -138,11 +188,15 @@ function SignInContent() {
         </div>
       </div>
 
-      {/* Preview Cancelled State + Safety Reminder */}
+      {/* Preview Error States + Safety Reminder */}
       <div className="flex flex-wrap items-center justify-center gap-4">
         <button
           type="button"
-          onClick={() => setCancelledError((v) => !v)}
+          onClick={() =>
+            setAuthError((v) =>
+              v ? null : { code: 'POPUP_BLOCKED', message: t.signin.cancelledError }
+            )
+          }
           className="text-xs text-secondary-text hover:text-primary transition-colors cursor-pointer"
         >
           {t.signin.previewCancelled}
