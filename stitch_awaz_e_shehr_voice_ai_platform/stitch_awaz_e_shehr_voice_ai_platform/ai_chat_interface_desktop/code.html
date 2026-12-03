@@ -1,0 +1,243 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Awaz AI — Chat Interface (Desktop)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#C7FF32',
+        'on-primary': '#050505',
+        'primary-bright': '#BFFF28',
+        'secondary': '#C5A1FF',
+        'on-secondary': '#050505',
+        'secondary-vivid': '#A77BFF',
+        'tertiary': '#F3B8D4',
+        'on-tertiary': '#050505',
+        'surface': '#050505',
+        'on-surface': '#FFFFFF',
+        'surface-deep': '#000000',
+        'surface-container': '#151515',
+        'surface-container-high': '#202020',
+        'on-surface-variant': '#A5A5A5',
+        'outline': '#737373',
+        'outline-variant': '#2A2A2A',
+        'error': '#FF5555',
+        'on-error': '#050505',
+        'backdrop-lime': '#C7FF32',
+        'backdrop-yellow': '#E6F496',
+        'backdrop-peach': '#F8D5C4',
+        'backdrop-pink': '#F8CDE0',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['48px', { lineHeight: '56px', letterSpacing: '-1px', fontWeight: '300' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '300' }],
+        'headline-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '400' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-md': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'title-lg': ['20px', { lineHeight: '26px', letterSpacing: '-0.1px', fontWeight: '500' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.8px', fontWeight: '500' }],
+        'urdu-body': ['16px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'voice-morph': '250ms',
+        'surface-enter': '300ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'voice-morph': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'voice-morph': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Noto+Sans+Arabic:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="min-h-[1024px] w-full bg-surface text-on-surface font-body antialiased flex flex-col justify-between relative overflow-x-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <!-- Subtle Topographic Contour Lines -->
+  <svg class="pointer-events-none absolute top-0 right-0 w-96 h-96 opacity-15 text-on-surface" viewBox="0 0 400 400" fill="none" aria-hidden="true">
+    <path d="M120 -20C140 60 220 90 290 70C360 50 420 110 430 190" stroke="currentColor" stroke-width="1"></path>
+    <path d="M80 -20C110 85 210 120 300 95C380 72 440 140 440 230" stroke="currentColor" stroke-width="1"></path>
+  </svg>
+
+  <!-- Full-Width Header -->
+  <header class="relative z-30 w-full border-b border-outline-variant px-section py-gutter-lg">
+    <div class="w-full max-w-7xl mx-auto flex items-center justify-between gap-gutter-md">
+      <a href="#home" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="inline-flex items-center gap-gutter-sm px-gutter-md py-2 rounded-full bg-surface-container text-on-surface border border-outline-variant font-label text-label-lg hover:bg-surface-container-high whitespace-nowrap shrink-0">
+        <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_back</span>
+        <span data-design-text-token="label-lg">Back</span>
+      </a>
+
+      <div class="flex items-center gap-gutter-md shrink-0">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrBJoPA-z0d4KZJUZOJUbtll0Fm3LtWIDEV6nw4q5yU7rO9FL0q1sSVmJ6E1KW5TRSWxEkKwgjPjzOL6yWsQPlJsIW9TmPYnd2d2etVBzv8vQtRCPNDOxvMSZ1x7FkaXxyxqdI386CwGBIvS2291N9mWafuLz6n27ke9af-hEC_xq3yRqCifBQ_MRzw8e6tJQVoEWWcMXnOGJsxyhgliSTKtZpKu3EfaPywtXN8tWa3RunsP8lM" alt="Awaz AI" class="w-10 h-10 rounded-full object-cover">
+        <div class="flex flex-col">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="font-headline text-title-lg text-on-surface" data-design-text-token="title-lg">Awaz AI</span>
+            <span data-component-id="badge-status-outline" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-full bg-surface-container border border-outline-variant text-on-surface font-label text-label-md whitespace-nowrap shrink-0">
+              <span class="w-2 h-2 rounded-full bg-primary shrink-0" aria-hidden="true"></span>
+              <span data-design-text-token="label-md">Online</span>
+            </span>
+          </div>
+          <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Text &amp; Voice Complaint Assistant</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-gutter-md shrink-0">
+        <div class="flex items-center gap-gutter-xs bg-surface-container border border-outline-variant rounded-full p-gutter-xs shrink-0">
+          <button type="button" class="px-gutter-md py-1 rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">EN / Roman</button>
+          <button type="button" class="px-gutter-md py-1 rounded-full text-on-surface-variant hover:text-on-surface font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">اردو</button>
+        </div>
+
+        <div class="relative">
+          <button type="button" onclick="this.nextElementSibling.classList.toggle(&#39;hidden&#39;)" aria-label="Open account menu" class="relative w-10 h-10 rounded-full border border-primary/60 bg-surface-container overflow-hidden flex items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrAQMmq6gfJvWd-fnATL-eOeUqLb4Wr7oG70JkmG7N4tkp3lxI2y9ZCiakDGodAmIlH0DFdMbZ3EM9bZeqceiRW6c6vBu02xHoPXGEld9zfH-dxpSIvbrmCQyvJnHnAWUYhyfYZluSx12-tBeQ9PrxA2DNTLgZa4XXLcr4qORbRsecIShBcOssgVcde_ycFaR_3ZLhKBL5jc38gcF4ePPhWYOFwqrjPDAVUl9DrzJT42mYmBcMd8fa7vgF12" alt="Zara Khan" class="w-full h-full object-cover" onerror="this.classList.add(&#39;hidden&#39;);this.nextElementSibling.classList.remove(&#39;hidden&#39;)">
+            <span class="hidden font-label text-label-md text-primary" data-design-text-token="label-md">ZK</span>
+          </button>
+          <div class="hidden absolute right-0 mt-gutter-sm w-64 bg-surface-container border border-outline-variant rounded-xl p-gutter-md flex flex-col gap-gutter-md z-50" role="dialog" aria-label="Account details">
+            <div class="flex items-center gap-gutter-sm">
+              <div class="w-10 h-10 rounded-full border border-primary/60 bg-surface-container-high overflow-hidden flex items-center justify-center shrink-0">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrAQMmq6gfJvWd-fnATL-eOeUqLb4Wr7oG70JkmG7N4tkp3lxI2y9ZCiakDGodAmIlH0DFdMbZ3EM9bZeqceiRW6c6vBu02xHoPXGEld9zfH-dxpSIvbrmCQyvJnHnAWUYhyfYZluSx12-tBeQ9PrxA2DNTLgZa4XXLcr4qORbRsecIShBcOssgVcde_ycFaR_3ZLhKBL5jc38gcF4ePPhWYOFwqrjPDAVUl9DrzJT42mYmBcMd8fa7vgF12" alt="Zara Khan" class="w-full h-full object-cover" onerror="this.classList.add(&#39;hidden&#39;);this.nextElementSibling.classList.remove(&#39;hidden&#39;)">
+                <span class="hidden font-label text-label-md text-primary">ZK</span>
+              </div>
+              <div class="min-w-0 flex flex-col">
+                <span class="font-title text-title-md text-on-surface truncate" data-design-text-token="title-md">Zara Khan</span>
+                <span class="font-body text-label-md text-on-surface-variant truncate" data-design-text-token="label-md">zara.khan@gmail.com</span>
+              </div>
+            </div>
+            <div class="pt-gutter-sm border-t border-outline-variant">
+              <a href="#sign-in" onclick="try{localStorage.removeItem(&#39;awaz_auth&#39;)}catch(e){}" class="w-full inline-flex items-center gap-gutter-sm px-gutter-md py-2 rounded-lg text-error hover:bg-surface-container-high font-label text-label-lg" data-design-text-token="label-lg">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">logout</span>
+                <span>Log Out</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Wide Conversation Stream -->
+  <main class="relative z-10 flex-1 w-full max-w-6xl mx-auto px-section py-gutter-xl flex flex-col justify-between gap-gutter-lg">
+    <div class="flex flex-col gap-gutter-lg w-full">
+
+      <!-- AI Greeting -->
+      <div class="flex items-start gap-gutter-md">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrBJoPA-z0d4KZJUZOJUbtll0Fm3LtWIDEV6nw4q5yU7rO9FL0q1sSVmJ6E1KW5TRSWxEkKwgjPjzOL6yWsQPlJsIW9TmPYnd2d2etVBzv8vQtRCPNDOxvMSZ1x7FkaXxyxqdI386CwGBIvS2291N9mWafuLz6n27ke9af-hEC_xq3yRqCifBQ_MRzw8e6tJQVoEWWcMXnOGJsxyhgliSTKtZpKu3EfaPywtXN8tWa3RunsP8lM" alt="Awaz AI" class="w-10 h-10 rounded-full object-cover shrink-0 mt-1">
+        <div class="bg-surface-container border border-outline-variant rounded-xl p-gutter-lg max-w-2xl flex flex-col gap-gutter-xs">
+          <span class="font-label text-label-md text-primary" data-design-text-token="label-md">Awaz AI</span>
+          <p class="font-body text-body-lg text-on-surface text-pretty" data-design-text-token="body-lg">
+            Assalam-o-Alaikum! Tell me what electricity issue you are facing in Urdu or English, and I will help prepare your K-Electric complaint.
+          </p>
+        </div>
+      </div>
+
+      <!-- User Message -->
+      <div class="flex justify-end">
+        <div class="bg-surface-container-high border border-primary/30 rounded-xl p-gutter-lg max-w-2xl flex flex-col gap-gutter-xs">
+          <span class="font-label text-label-md text-secondary self-end" data-design-text-token="label-md">You</span>
+          <p class="font-body text-body-lg text-on-surface text-pretty" data-design-text-token="body-lg">
+            Hamare area mein kal raat se light nahi hai.
+          </p>
+        </div>
+      </div>
+
+      <!-- AI Follow-up -->
+      <div class="flex items-start gap-gutter-md">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrBJoPA-z0d4KZJUZOJUbtll0Fm3LtWIDEV6nw4q5yU7rO9FL0q1sSVmJ6E1KW5TRSWxEkKwgjPjzOL6yWsQPlJsIW9TmPYnd2d2etVBzv8vQtRCPNDOxvMSZ1x7FkaXxyxqdI386CwGBIvS2291N9mWafuLz6n27ke9af-hEC_xq3yRqCifBQ_MRzw8e6tJQVoEWWcMXnOGJsxyhgliSTKtZpKu3EfaPywtXN8tWa3RunsP8lM" alt="Awaz AI" class="w-10 h-10 rounded-full object-cover shrink-0 mt-1">
+        <div class="bg-surface-container border border-outline-variant rounded-xl p-gutter-lg max-w-2xl flex flex-col gap-gutter-sm">
+          <span class="font-label text-label-md text-primary" data-design-text-token="label-md">Awaz AI</span>
+          <p class="font-body text-body-lg text-on-surface text-pretty" data-design-text-token="body-lg">
+            Samajh gaya. Aap kis area mein rehte hain? Aur kya aapke aas-paas ke gharon mein bhi bijli band hai?
+          </p>
+          <div class="flex flex-wrap gap-gutter-sm pt-gutter-xs">
+            <a href="#details" class="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">
+              <span>Fill Complaint Details</span>
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_forward</span>
+            </a>
+            <a href="#safety" class="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface-container-high border border-error/50 text-error font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">warning</span>
+              <span>Report Sparks / Wire Hazard</span>
+            </a>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Suggested Prompts + Wide Input Composer -->
+    <div class="flex flex-col gap-gutter-md w-full pt-gutter-lg border-t border-outline-variant">
+      <div class="flex flex-wrap items-center gap-gutter-sm" aria-label="Suggested complaint prompts">
+        <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Suggested:</span>
+        <button type="button" class="px-gutter-md py-1.5 rounded-full bg-surface-container border border-outline-variant text-on-surface hover:border-primary font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">Electricity outage</button>
+        <button type="button" class="px-gutter-md py-1.5 rounded-full bg-surface-container border border-outline-variant text-on-surface hover:border-secondary font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">Voltage fluctuation</button>
+        <button type="button" class="px-gutter-md py-1.5 rounded-full bg-surface-container border border-outline-variant text-on-surface hover:border-tertiary font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">Transformer issue</button>
+        <button type="button" class="px-gutter-md py-1.5 rounded-full bg-surface-container border border-outline-variant text-on-surface hover:border-primary font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">Meter complaint</button>
+        <button type="button" class="px-gutter-md py-1.5 rounded-full bg-surface-container border border-outline-variant text-on-surface hover:border-secondary font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">Billing issue</button>
+      </div>
+
+      <form class="flex items-center gap-gutter-sm bg-surface-container border border-outline-variant focus-within:border-primary rounded-full px-gutter-md py-gutter-sm">
+        <button type="button" aria-label="Switch to voice input" class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-primary text-on-primary shrink-0 hover:bg-primary-bright">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">mic</span>
+        </button>
+        <input type="text" placeholder="Describe your electricity problem in Urdu or English..." class="flex-1 bg-transparent border-0 text-on-surface placeholder:text-on-surface-variant focus:ring-0 font-body text-body-lg">
+        <button type="submit" aria-label="Send message" class="inline-flex items-center gap-gutter-xs px-gutter-lg py-2.5 rounded-full bg-primary text-on-primary font-label text-label-lg hover:bg-primary-bright shrink-0">
+          <span data-design-text-token="label-lg">Send</span>
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">send</span>
+        </button>
+      </form>
+    </div>
+  </main>
+
+
+
+</body></html>

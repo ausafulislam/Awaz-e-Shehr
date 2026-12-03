@@ -1,0 +1,316 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Awaz AI — Live Voice Assistant</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#C7FF32',
+        'on-primary': '#050505',
+        'primary-bright': '#BFFF28',
+        'secondary': '#C5A1FF',
+        'on-secondary': '#050505',
+        'secondary-vivid': '#A77BFF',
+        'tertiary': '#F3B8D4',
+        'on-tertiary': '#050505',
+        'surface': '#050505',
+        'on-surface': '#FFFFFF',
+        'surface-deep': '#000000',
+        'surface-container': '#151515',
+        'surface-container-high': '#202020',
+        'on-surface-variant': '#A5A5A5',
+        'outline': '#737373',
+        'outline-variant': '#2A2A2A',
+        'error': '#FF5555',
+        'on-error': '#050505',
+        'backdrop-lime': '#C7FF32',
+        'backdrop-yellow': '#E6F496',
+        'backdrop-peach': '#F8D5C4',
+        'backdrop-pink': '#F8CDE0',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['48px', { lineHeight: '56px', letterSpacing: '-1px', fontWeight: '300' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '300' }],
+        'headline-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '400' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-md': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'title-lg': ['20px', { lineHeight: '26px', letterSpacing: '-0.1px', fontWeight: '500' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.8px', fontWeight: '500' }],
+        'urdu-body': ['16px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'voice-morph': '250ms',
+        'surface-enter': '300ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'voice-morph': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'voice-morph': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Noto+Sans+Arabic:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    @keyframes wavePulse {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
+    .wave-bar { animation: wavePulse 1.1s ease-in-out infinite; transform-origin: center; }
+    .wave-bar:nth-child(2) { animation-delay: 0.15s; }
+    .wave-bar:nth-child(3) { animation-delay: 0.3s; }
+    .wave-bar:nth-child(4) { animation-delay: 0.45s; }
+    .wave-bar:nth-child(5) { animation-delay: 0.2s; }
+    .wave-bar:nth-child(6) { animation-delay: 0.35s; }
+    .wave-bar:nth-child(7) { animation-delay: 0.1s; }
+    .paused-wave .wave-bar { animation: none; transform: scaleY(0.25); }
+  </style>
+</head>
+<body class="min-h-[1024px] bg-surface text-on-surface font-body antialiased flex flex-col justify-between p-gutter-xl relative overflow-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <!-- Subtle Topographic Contour Lines -->
+  <svg class="pointer-events-none absolute top-0 right-0 w-96 h-96 opacity-15 text-on-surface" viewBox="0 0 400 400" fill="none" aria-hidden="true">
+    <path d="M120 -20C140 60 220 90 290 70C360 50 420 110 430 190" stroke="currentColor" stroke-width="1"></path>
+    <path d="M80 -20C110 85 210 120 300 95C380 72 440 140 440 230" stroke="currentColor" stroke-width="1"></path>
+    <path d="M40 -20C80 110 200 155 310 125C395 100 450 175 450 270" stroke="currentColor" stroke-width="1"></path>
+  </svg>
+
+  <!-- Minimal Header -->
+  <header class="relative z-30 w-full max-w-7xl mx-auto flex items-center justify-between gap-gutter-md">
+    <a href="#home" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="inline-flex items-center gap-gutter-sm px-gutter-md py-2.5 rounded-full bg-surface-container text-on-surface border border-outline-variant font-label text-label-lg transition-colors duration-state-change hover:bg-surface-container-high">
+      <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_back</span>
+      <span data-design-text-token="label-lg">Back</span>
+    </a>
+
+    <div class="flex flex-col items-center gap-gutter-xs shrink-0">
+      <span data-component-id="badge-status-brand" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-lg py-1.5 rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap shrink-0">
+        <span data-design-text-token="label-md">Awaz AI</span>
+      </span>
+      <div class="flex items-center gap-gutter-xs">
+        <span class="w-2 h-2 rounded-full bg-primary" aria-hidden="true"></span>
+        <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Online</span>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-gutter-md shrink-0">
+      <!-- Language Selector -->
+      <div class="flex items-center gap-gutter-xs bg-surface-container border border-outline-variant rounded-full p-gutter-xs shrink-0">
+        <button type="button" id="lang-en" class="px-gutter-md py-1 rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">EN / Roman</button>
+        <button type="button" id="lang-ur" class="px-gutter-md py-1 rounded-full text-on-surface-variant hover:text-on-surface font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">اردو</button>
+      </div>
+
+      <div class="relative">
+        <button type="button" onclick="this.nextElementSibling.classList.toggle(&#39;hidden&#39;)" aria-label="Open account menu" class="w-10 h-10 rounded-full border border-primary/60 bg-surface-container overflow-hidden flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrAQMmq6gfJvWd-fnATL-eOeUqLb4Wr7oG70JkmG7N4tkp3lxI2y9ZCiakDGodAmIlH0DFdMbZ3EM9bZeqceiRW6c6vBu02xHoPXGEld9zfH-dxpSIvbrmCQyvJnHnAWUYhyfYZluSx12-tBeQ9PrxA2DNTLgZa4XXLcr4qORbRsecIShBcOssgVcde_ycFaR_3ZLhKBL5jc38gcF4ePPhWYOFwqrjPDAVUl9DrzJT42mYmBcMd8fa7vgF12" alt="Zara Khan" class="w-full h-full object-cover" onerror="this.classList.add(&#39;hidden&#39;);this.nextElementSibling.classList.remove(&#39;hidden&#39;)">
+          <span class="hidden font-label text-label-md text-primary">ZK</span>
+        </button>
+        <div class="hidden absolute right-0 mt-gutter-sm w-64 bg-surface-container border border-outline-variant rounded-xl p-gutter-md flex flex-col gap-gutter-md z-50" role="dialog" aria-label="Account details">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-10 h-10 rounded-full border border-primary/60 bg-surface-container-high overflow-hidden flex items-center justify-center shrink-0">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrAQMmq6gfJvWd-fnATL-eOeUqLb4Wr7oG70JkmG7N4tkp3lxI2y9ZCiakDGodAmIlH0DFdMbZ3EM9bZeqceiRW6c6vBu02xHoPXGEld9zfH-dxpSIvbrmCQyvJnHnAWUYhyfYZluSx12-tBeQ9PrxA2DNTLgZa4XXLcr4qORbRsecIShBcOssgVcde_ycFaR_3ZLhKBL5jc38gcF4ePPhWYOFwqrjPDAVUl9DrzJT42mYmBcMd8fa7vgF12" alt="Zara Khan" class="w-full h-full object-cover" onerror="this.classList.add(&#39;hidden&#39;);this.nextElementSibling.classList.remove(&#39;hidden&#39;)">
+              <span class="hidden font-label text-label-md text-primary">ZK</span>
+            </div>
+            <div class="min-w-0 flex flex-col">
+              <span class="font-title text-title-md text-on-surface truncate" data-design-text-token="title-md">Zara Khan</span>
+              <span class="font-body text-label-md text-on-surface-variant truncate" data-design-text-token="label-md">zara.khan@gmail.com</span>
+            </div>
+          </div>
+          <div class="pt-gutter-sm border-t border-outline-variant">
+            <a href="#sign-in" onclick="try{localStorage.removeItem(&#39;awaz_auth&#39;)}catch(e){}" class="w-full inline-flex items-center gap-gutter-sm px-gutter-md py-2 rounded-lg text-error hover:bg-surface-container-high font-label text-label-lg" data-design-text-token="label-lg">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">logout</span>
+              <span>Log Out</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Centerpiece: 3D Orb + Waveform + Voice States + Minimal Transcript -->
+  <main class="relative z-10 w-full max-w-5xl mx-auto flex flex-col items-center justify-center gap-gutter-xl my-auto py-gutter-md">
+
+    <!-- 3D Liquid Glass AI Orb -->
+    <div class="relative flex items-center justify-center w-80 h-80">
+      <img src="https://lh3.googleusercontent.com/aida/ALJJyrBJoPA-z0d4KZJUZOJUbtll0Fm3LtWIDEV6nw4q5yU7rO9FL0q1sSVmJ6E1KW5TRSWxEkKwgjPjzOL6yWsQPlJsIW9TmPYnd2d2etVBzv8vQtRCPNDOxvMSZ1x7FkaXxyxqdI386CwGBIvS2291N9mWafuLz6n27ke9af-hEC_xq3yRqCifBQ_MRzw8e6tJQVoEWWcMXnOGJsxyhgliSTKtZpKu3EfaPywtXN8tWa3RunsP8lM" alt="Awaz AI active voice orb" class="w-80 h-80 object-cover rounded-full">
+    </div>
+
+    <!-- Audio Waveform + Active State Label -->
+    <div class="flex flex-col items-center gap-gutter-sm">
+      <div id="waveform" class="flex items-center justify-center gap-gutter-xs h-8">
+        <span class="wave-bar w-1 h-6 rounded-full bg-primary"></span>
+        <span class="wave-bar w-1 h-8 rounded-full bg-primary"></span>
+        <span class="wave-bar w-1 h-5 rounded-full bg-primary"></span>
+        <span class="wave-bar w-1 h-8 rounded-full bg-primary"></span>
+        <span class="wave-bar w-1 h-6 rounded-full bg-primary"></span>
+        <span class="wave-bar w-1 h-7 rounded-full bg-primary"></span>
+        <span class="wave-bar w-1 h-4 rounded-full bg-primary"></span>
+      </div>
+      <span id="active-state-label" class="font-label text-label-md text-primary uppercase tracking-widest" data-design-text-token="label-md">
+        Listening
+      </span>
+    </div>
+
+    <!-- Minimal Live Conversation Transcript -->
+    <div class="w-full max-w-xl flex flex-col gap-gutter-sm text-center px-gutter-md">
+      <p id="user-line" class="font-headline text-headline-md text-on-surface-variant text-pretty" data-design-text-token="headline-md">
+        “Hamare area mein kal raat se light nahi hai.”
+      </p>
+      <p id="ai-line" class="font-headline text-headline-md text-on-surface text-pretty" data-design-text-token="headline-md">
+        “Samajh gaya. Aap kis area mein rehte hain?”
+      </p>
+    </div>
+
+    <!-- Interactive Voice State Selector (all 7 states) -->
+    <div class="flex flex-wrap items-center justify-center gap-gutter-xs max-w-2xl" role="group" aria-label="Voice assistant states">
+      <button type="button" data-state="Ready to listen" class="state-pill px-gutter-md py-1.5 rounded-full bg-surface-container border border-outline-variant text-on-surface-variant font-label text-label-md hover:text-on-surface">Ready to listen</button>
+      <button type="button" data-state="Connecting" class="state-pill px-gutter-md py-1.5 rounded-full bg-surface-container border border-outline-variant text-on-surface-variant font-label text-label-md hover:text-on-surface">Connecting</button>
+      <button type="button" data-state="Listening" class="state-pill px-gutter-md py-1.5 rounded-full bg-primary text-on-primary font-label text-label-md">Listening</button>
+      <button type="button" data-state="Processing" class="state-pill px-gutter-md py-1.5 rounded-full bg-surface-container border border-outline-variant text-on-surface-variant font-label text-label-md hover:text-on-surface">Processing</button>
+      <button type="button" data-state="AI speaking" class="state-pill px-gutter-md py-1.5 rounded-full bg-surface-container border border-outline-variant text-on-surface-variant font-label text-label-md hover:text-on-surface">AI speaking</button>
+      <button type="button" data-state="Muted" class="state-pill px-gutter-md py-1.5 rounded-full bg-surface-container border border-outline-variant text-on-surface-variant font-label text-label-md hover:text-on-surface">Muted</button>
+      <button type="button" data-state="Connection interrupted" class="state-pill px-gutter-md py-1.5 rounded-full bg-surface-container border border-outline-variant text-error font-label text-label-md hover:opacity-80">Connection interrupted</button>
+    </div>
+
+    <!-- Optional Text Input Drawer (hidden by default, toggled by keyboard button) -->
+    <form id="text-fallback" class="hidden w-full max-w-lg flex items-center gap-gutter-sm bg-surface-container border border-outline-variant rounded-full px-gutter-md py-gutter-xs">
+      <input type="text" placeholder="Type your issue in Urdu or English..." class="flex-1 bg-transparent border-0 text-on-surface placeholder:text-outline focus:ring-0 font-body text-body-md">
+      <button type="submit" class="px-gutter-md py-2 rounded-full bg-primary text-on-primary font-label text-label-md" data-design-text-token="label-md">Send</button>
+    </form>
+
+  </main>
+
+  <!-- Bottom Voice Interaction Controls -->
+  <footer class="relative z-10 w-full max-w-md mx-auto flex items-center justify-between gap-gutter-lg pb-gutter-sm">
+    <!-- Text Input Alternative -->
+    <button id="toggle-text-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Switch to text input" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-container text-secondary border border-outline-variant transition-colors duration-state-change hover:bg-surface-container-high">
+      <span class="material-symbols-outlined text-title-lg" aria-hidden="true">keyboard</span>
+    </button>
+
+    <!-- Large Circular Neon Lime Microphone Button with Concentric Rings -->
+    <div class="relative flex items-center justify-center">
+      <span class="absolute w-28 h-28 rounded-full border border-outline-variant/60 pointer-events-none" aria-hidden="true"></span>
+      <span class="absolute w-24 h-24 rounded-full border border-primary/30 pointer-events-none" aria-hidden="true"></span>
+      <button id="mic-btn" data-component-id="button-icon-mic" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle microphone" class="relative inline-flex items-center justify-center w-20 h-20 rounded-full bg-primary text-on-primary transition-transform duration-state-change hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
+        <span class="material-symbols-outlined text-headline-lg" aria-hidden="true">mic</span>
+      </button>
+    </div>
+
+    <!-- Obvious End Conversation Button -->
+    <button data-component-id="button-icon-end" data-component-type="button" data-component-variant="icon" type="button" aria-label="End conversation" class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-container text-on-surface border border-outline-variant transition-colors duration-state-change hover:border-error hover:text-error">
+      <span class="material-symbols-outlined text-title-lg" aria-hidden="true">close</span>
+    </button>
+  </footer>
+
+  <script>
+    const stateLabel = document.getElementById('active-state-label');
+    const waveform = document.getElementById('waveform');
+    const pills = document.querySelectorAll('.state-pill');
+    const toggleTextBtn = document.getElementById('toggle-text-btn');
+    const textFallback = document.getElementById('text-fallback');
+    const langEn = document.getElementById('lang-en');
+    const langUr = document.getElementById('lang-ur');
+    const userLine = document.getElementById('user-line');
+    const aiLine = document.getElementById('ai-line');
+
+    pills.forEach(pill => {
+      pill.addEventListener('click', () => {
+        const state = pill.getAttribute('data-state');
+        stateLabel.textContent = state;
+        pills.forEach(p => {
+          p.classList.remove('bg-primary', 'text-on-primary', 'bg-error', 'text-on-error');
+          p.classList.add('bg-surface-container', 'text-on-surface-variant');
+        });
+        if (state === 'Connection interrupted') {
+          pill.classList.remove('bg-surface-container', 'text-on-surface-variant');
+          pill.classList.add('bg-error', 'text-on-error');
+          stateLabel.classList.remove('text-primary');
+          stateLabel.classList.add('text-error');
+          waveform.classList.add('paused-wave');
+        } else {
+          pill.classList.remove('bg-surface-container', 'text-on-surface-variant');
+          pill.classList.add('bg-primary', 'text-on-primary');
+          stateLabel.classList.remove('text-error');
+          stateLabel.classList.add('text-primary');
+          waveform.classList.toggle('paused-wave', state === 'Muted' || state === 'Ready to listen');
+        }
+      });
+    });
+
+    toggleTextBtn.addEventListener('click', () => {
+      textFallback.classList.toggle('hidden');
+    });
+
+    langUr.addEventListener('click', () => {
+      langUr.classList.add('bg-primary', 'text-on-primary');
+      langUr.classList.remove('text-on-surface-variant');
+      langEn.classList.remove('bg-primary', 'text-on-primary');
+      langEn.classList.add('text-on-surface-variant');
+      userLine.setAttribute('dir', 'rtl');
+      aiLine.setAttribute('dir', 'rtl');
+      userLine.textContent = '“ہمارے علاقے میں کل رات سے بجلی نہیں ہے۔”';
+      aiLine.textContent = '“سمجھ گیا۔ آپ کس علاقے میں رہتے ہیں؟”';
+    });
+
+    langEn.addEventListener('click', () => {
+      langEn.classList.add('bg-primary', 'text-on-primary');
+      langEn.classList.remove('text-on-surface-variant');
+      langUr.classList.remove('bg-primary', 'text-on-primary');
+      langUr.classList.add('text-on-surface-variant');
+      userLine.removeAttribute('dir');
+      aiLine.removeAttribute('dir');
+      userLine.textContent = '“Hamare area mein kal raat se light nahi hai.”';
+      aiLine.textContent = '“Samajh gaya. Aap kis area mein rehte hain?”';
+    });
+  </script>
+
+
+
+</body></html>
