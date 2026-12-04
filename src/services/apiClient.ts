@@ -12,6 +12,14 @@ export class ApiClientError extends Error {
   }
 }
 
+async function parseJsonSafe(res: Response): Promise<Record<string, unknown>> {
+  try {
+    return (await res.json()) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit & {
@@ -33,24 +41,33 @@ export async function apiFetch<T>(
   }
 
   if (requireAuth) {
-    const token = await getFreshIdToken();
+    const token = await getFreshIdToken(false);
     if (!token) {
       throw new ApiClientError(401, 'UNAUTHORIZED', 'Please sign in to continue.');
     }
     mergedHeaders.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(path, {
+  let res = await fetch(path, {
     ...rest,
     headers: mergedHeaders,
     credentials: 'same-origin',
   });
 
-  let data: Record<string, unknown> = {};
-  try {
-    data = (await res.json()) as Record<string, unknown>;
-  } catch {
-    data = {};
+  let data = await parseJsonSafe(res);
+
+  // If Firebase ID token expired (not Gmail OAuth 401), refresh once and retry
+  if (res.status === 401 && requireAuth && data.code !== 'GMAIL_REAUTH_REQUIRED') {
+    const refreshedToken = await getFreshIdToken(true);
+    if (refreshedToken) {
+      mergedHeaders.set('Authorization', `Bearer ${refreshedToken}`);
+      res = await fetch(path, {
+        ...rest,
+        headers: mergedHeaders,
+        credentials: 'same-origin',
+      });
+      data = await parseJsonSafe(res);
+    }
   }
 
   if (!res.ok) {

@@ -18,6 +18,7 @@ import { getDictionary } from '@/i18n';
 import { useAwazStore } from '@/store/useAwazStore';
 import { whatsappService } from '@/services';
 import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
+import { getStatusBadgeClasses } from '@/lib/statusBadge';
 import type { ComplaintStatusLabel } from '@/types/awaz';
 
 export default function ResultPage() {
@@ -31,6 +32,8 @@ export default function ResultPage() {
   const latestResultRecord = useAwazStore((s) => s.latestResultRecord);
   const latestStatuses = useAwazStore((s) => s.latestStatuses);
   const lastWhatsappUrl = useAwazStore((s) => s.lastWhatsappUrl);
+  const whatsappPopupBlocked = useAwazStore((s) => s.whatsappPopupBlocked);
+  const setWhatsappPopupBlocked = useAwazStore((s) => s.setWhatsappPopupBlocked);
   const updateComplaintRecord = useAwazStore((s) => s.updateComplaintRecord);
   const clearFields = useAwazStore((s) => s.clearFields);
   const clearTranscript = useAwazStore((s) => s.clearTranscript);
@@ -64,14 +67,46 @@ export default function ResultPage() {
     );
   }
 
+  if (authInitialized && !latestResultRecord) {
+    return (
+      <main className="w-[92%] max-w-md mx-auto py-14">
+        <div className="rounded-[28px] bg-surface border border-white/[0.08] p-6 sm:p-8 flex flex-col items-center text-center gap-5">
+          <div className="w-14 h-14 rounded-full bg-lavender/15 border border-lavender/35 text-lavender flex items-center justify-center">
+            <History className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="font-heading text-2xl font-light text-white">{t.result.emptyTitle}</h1>
+            <p className="text-sm text-secondary-text mt-2 leading-relaxed">
+              {t.result.emptyDesc}
+            </p>
+          </div>
+          <div className="w-full flex flex-col gap-3">
+            <Link
+              href="/complaints"
+              className="min-h-[48px] w-full px-6 py-3 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-sm font-medium text-white inline-flex items-center justify-center gap-2"
+            >
+              <History className="w-4 h-4 text-soft-pink" />
+              <span>{t.result.viewComplaintsBtn}</span>
+            </Link>
+            <Link
+              href="/voice"
+              className="min-h-[48px] w-full px-6 py-3 rounded-full bg-primary hover:bg-primary-bright text-on-primary text-sm font-semibold inline-flex items-center justify-center gap-2"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{t.result.newComplaintBtn}</span>
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   const statusesToShow: ComplaintStatusLabel[] =
     latestStatuses.length > 0
       ? latestStatuses
       : latestResultRecord?.statuses ?? ['Draft created'];
 
-  const reportText =
-    latestResultRecord?.reportText ||
-    'Category: Power outage\nArea: Not provided\nSummary: Prepared via Awaz-e-Shehr.';
+  const reportText = latestResultRecord?.reportText || '';
 
   const handleCopy = async () => {
     try {
@@ -135,6 +170,7 @@ export default function ResultPage() {
   const handleNewComplaint = () => {
     clearFields();
     clearTranscript();
+    setWhatsappPopupBlocked(false);
     router.push('/voice');
   };
 
@@ -184,6 +220,28 @@ export default function ResultPage() {
         </div>
       </div>
 
+      {whatsappPopupBlocked && hasWhatsApp && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-primary/10 border border-primary/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-white"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-primary shrink-0 mt-0.5" />
+            <span>{t.result.popupBlockedBanner}</span>
+          </div>
+          <a
+            href={whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setWhatsappPopupBlocked(false)}
+            className="min-h-[44px] px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
+          >
+            <MessageCircle className="w-4 h-4" />
+            <span>{t.result.openWhatsappAgain}</span>
+          </a>
+        </div>
+      )}
+
       {inlineError && (
         <div
           role="alert"
@@ -203,13 +261,10 @@ export default function ResultPage() {
           {statusesToShow.map((status) => (
             <span
               key={status}
-              className={`animate-page-enter inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-medium border ${
-                status === 'Email sent from your Gmail' || status === 'Reference number added'
-                  ? 'bg-primary/15 border-primary/40 text-primary'
-                  : status === 'WhatsApp opened' || status === 'Draft saved in your Gmail'
-                  ? 'bg-lavender/15 border-lavender/40 text-lavender'
-                  : 'bg-surface-2 border-white/10 text-white'
-              }`}
+              className={`animate-page-enter inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-medium border ${getStatusBadgeClasses(
+                status,
+                true
+              )}`}
             >
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{status}</span>
@@ -238,6 +293,7 @@ export default function ResultPage() {
                 href={whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => setWhatsappPopupBlocked(false)}
                 className="min-h-[48px] px-5 py-2.5 rounded-full bg-primary/15 hover:bg-primary/25 border border-primary/40 text-sm font-medium text-primary inline-flex items-center gap-2"
               >
                 <MessageCircle className="w-4 h-4" />

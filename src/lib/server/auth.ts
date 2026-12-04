@@ -1,6 +1,4 @@
 import { ApiError } from './errors';
-import { getMissingFirebaseAdminVars, isFirebaseAdminConfigured } from './env';
-import { getAdminAuth } from './firebaseAdmin';
 
 export interface VerifiedUser {
   uid: string;
@@ -8,61 +6,84 @@ export interface VerifiedUser {
   name: string | null;
 }
 
+interface IdentityToolkitUser {
+  localId?: unknown;
+  email?: unknown;
+  displayName?: unknown;
+  disabled?: unknown;
+}
+
+interface IdentityToolkitLookupResponse {
+  users?: IdentityToolkitUser[];
+}
+
+const AUTH_LOOKUP_TIMEOUT_MS = 5000;
+
 /**
- * Verifies the Firebase ID token in "Authorization: Bearer <token>" using firebase-admin.
- * Rejects with 401 when missing/invalid, or 503 NOT_CONFIGURED when Firebase Admin is not configured.
+ * Verifies the Firebase ID token in "Authorization: Bearer <token>" via Firebase Identity Toolkit REST API.
+ * Uses pure fetch (zero firebase-admin/auth / jose ESM issues in serverless runtimes).
+ * Rejects with 401 when missing/invalid, or 503 on timeout or missing API key.
  */
 export async function requireAuth(request: Request): Promise<VerifiedUser> {
-  if (!isFirebaseAdminConfigured()) {
-    const missing = getMissingFirebaseAdminVars();
+  const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim() || '';
+  if (!apiKey) {
     throw new ApiError(
       503,
       'NOT_CONFIGURED',
-      `Firebase server authentication is not configured. Missing: ${missing.join(', ')}`,
-      missing
+      'Firebase authentication is not configured. Missing: NEXT_PUBLIC_FIREBASE_API_KEY',
+      ['NEXT_PUBLIC_FIREBASE_API_KEY']
     );
   }
 
   const authHeader = request.headers.get('authorization') || '';
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  if (!match || !match[1]) {
+  const match = authHeader.match(/^Bearer\s+([^\s]+)$/i);
+  const idToken = match?.[1]?.trim() || '';
+  if (!idToken) {
     throw new ApiError(401, 'UNAUTHORIZED', 'Authentication token is required.');
   }
 
-  const adminAuth = getAdminAuth();
-  if (!adminAuth) {
-    const missing = getMissingFirebaseAdminVars();
-    throw new ApiError(
-      503,
-      'NOT_CONFIGURED',
-      `Firebase server authentication is unavailable. Missing: ${missing.join(', ')}`,
-      missing
-    );
-  }
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), AUTH_LOOKUP_TIMEOUT_MS);
 
   try {
-    const decoded = await adminAuth.verifyIdToken(match[1].trim(), true);
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ idToken }),
+        cache: 'no-store',
+        signal: controller.signal,
+      }
+    );
+
+    if (!res.ok) {
+      throw new ApiError(401, 'INVALID_TOKEN', 'Session expired or invalid. Please sign in again.');
+    }
+
+    const data = (await res.json()) as IdentityToolkitLookupResponse;
+    const user = Array.isArray(data.users) && data.users.length > 0 ? data.users[0] : null;
+    if (!user || typeof user.localId !== 'string' || !user.localId || user.disabled === true) {
+      throw new ApiError(401, 'INVALID_TOKEN', 'Session expired or invalid. Please sign in again.');
+    }
+
     return {
-      uid: decoded.uid,
-      email: typeof decoded.email === 'string' ? decoded.email : null,
-      name: typeof decoded.name === 'string' ? decoded.name : null,
+      uid: user.localId,
+      email: typeof user.email === 'string' ? user.email : null,
+      name: typeof user.displayName === 'string' ? user.displayName : null,
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    const errCode =
-      typeof err === 'object' && err !== null && 'code' in err
-        ? String((err as { code: unknown }).code)
-        : '';
-    if (
-      /app\/invalid-credential|DECODER|PEM|private key|invalid_grant/i.test(`${errCode} ${msg}`)
-    ) {
-      throw new ApiError(
-        503,
-        'NOT_CONFIGURED',
-        'Firebase server credentials (FIREBASE_PRIVATE_KEY / FIREBASE_CLIENT_EMAIL) are invalid or malformed.',
-        ['FIREBASE_PRIVATE_KEY', 'FIREBASE_CLIENT_EMAIL']
-      );
+    if (err instanceof ApiError) {
+      throw err;
     }
-    throw new ApiError(401, 'INVALID_TOKEN', 'Session expired or invalid. Please sign in again.');
+    throw new ApiError(
+      503,
+      'SERVICE_UNAVAILABLE',
+      'Authentication verification timed out or is temporarily unavailable. Please try again.'
+    );
+  } finally {
+    clearTimeout(timeoutId);
   }
 }

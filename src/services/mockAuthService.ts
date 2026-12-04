@@ -6,6 +6,7 @@ const DEMO_USER: UserProfile = {
   displayName: 'Zara Khan',
   email: 'zara.khan@gmail.com',
   initials: 'ZK',
+  photoURL: null,
   gmailConnected: false,
 };
 

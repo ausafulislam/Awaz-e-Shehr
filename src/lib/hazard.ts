@@ -74,3 +74,25 @@ export function formatPakistanTime(isoUtc: string, locale: 'en' | 'ur' = 'en'): 
 export function detectUrduScript(text: string): boolean {
   return /[\u0600-\u06FF]/.test(text);
 }
+
+export const WHATSAPP_SAFE_TEXT_LIMIT = 1800;
+
+export function formatSafeWhatsAppText(rawText: string): {
+  text: string;
+  truncated: boolean;
+} {
+  const normalized = rawText.trim();
+  if (normalized.length <= WHATSAPP_SAFE_TEXT_LIMIT) {
+    return { text: normalized, truncated: false };
+  }
+
+  // Slice using spread code points so multi-byte Urdu/emoji pairs never split cleanly
+  const chars = Array.from(normalized);
+  const maxContent = WHATSAPP_SAFE_TEXT_LIMIT - 3;
+  let sliced = chars.slice(0, maxContent).join('');
+  const lastSpace = sliced.lastIndexOf(' ');
+  if (lastSpace > maxContent * 0.7) {
+    sliced = sliced.slice(0, lastSpace);
+  }
+  return { text: `${sliced.trimEnd()}...`, truncated: true };
+}

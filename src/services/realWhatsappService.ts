@@ -1,6 +1,7 @@
 'use client';
 
 import { getFirebaseConfigErrorMessage, isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
+import { formatSafeWhatsAppText } from '@/lib/hazard';
 import { useAwazStore } from '@/store/useAwazStore';
 import type { ComplaintRecord, ComplaintStatusLabel } from '@/types/awaz';
 import { ApiClientError, apiFetch } from './apiClient';
@@ -11,7 +12,8 @@ export const realWhatsappService: IWhatsappService = {
     // Only returns cached server URL or generic WhatsApp share URL without exposing raw phone in client bundle
     const cachedUrl = useAwazStore.getState().lastWhatsappUrl;
     if (cachedUrl) return cachedUrl;
-    return `https://wa.me/?text=${encodeURIComponent(text)}`;
+    const safe = formatSafeWhatsAppText(text);
+    return `https://wa.me/?text=${encodeURIComponent(safe.text)}`;
   },
 
   async openWhatsApp({ channelId, text, approvalToken, complaintId, complaintPayload }) {

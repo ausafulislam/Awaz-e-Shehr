@@ -1,18 +1,21 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   Bolt,
   Check,
+  Copy,
   Edit3,
   Lock,
   Mail,
   MessageCircle,
+  PhoneCall,
   Send,
   ShieldCheck,
 } from 'lucide-react';
@@ -29,7 +32,7 @@ import { AuthFlowError } from '@/services/realAuthService';
 import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
 import { notifyActiveLiveSessionOutcome } from '@/lib/live/activeSessionRef';
 import { ModalShell } from '@/components/ui/ModalShell';
-import { maskConsumerNumber } from '@/lib/hazard';
+import { formatSafeWhatsAppText, maskConsumerNumber } from '@/lib/hazard';
 import type {
   ChannelChoice,
   ComplaintCategory,
@@ -70,6 +73,8 @@ export default function ReviewApprovePage() {
   const saveNewComplaint = useAwazStore((s) => s.saveNewComplaint);
   const upsertComplaintResult = useAwazStore((s) => s.upsertComplaintResult);
   const setLastWhatsappUrl = useAwazStore((s) => s.setLastWhatsappUrl);
+  const setWhatsappPopupBlocked = useAwazStore((s) => s.setWhatsappPopupBlocked);
+  const setHazardOverlayOpen = useAwazStore((s) => s.setHazardOverlayOpen);
   const addToast = useAwazStore((s) => s.addToast);
 
   const t = getDictionary(language);
@@ -108,9 +113,20 @@ export default function ReviewApprovePage() {
     showRedirectConnect?: boolean;
   } | null>(null);
 
+  const submittingRef = useRef(false);
+
   const emailSubject = editedSubject ?? composed.emailSubject;
   const emailBody = editedBody ?? composed.emailBody;
   const whatsappText = editedWhatsapp ?? composed.whatsappText;
+  const whatsappSafe = useMemo(() => formatSafeWhatsAppText(whatsappText), [whatsappText]);
+  const isEmptyDraft =
+    authInitialized &&
+    !guestBlocked &&
+    !fields.category &&
+    !fields.area &&
+    !fields.startedAt &&
+    !fields.summary &&
+    transcript.length === 0;
 
   const emailLabel = directoryService.getChannelLabel('ke_email', language);
   const whatsappLabel = directoryService.getChannelLabel('ke_whatsapp', language);
@@ -189,13 +205,48 @@ export default function ReviewApprovePage() {
     }
   };
 
+  const validateBeforeSubmit = (): boolean => {
+    if (fields.hazardDetected) {
+      setActionError({ message: t.review.hazardBlocked });
+      return false;
+    }
+    if (!fields.area?.trim()) {
+      setEditingFields(true);
+      setActionError({ message: t.review.validationArea });
+      return false;
+    }
+    if (needsEmail && (!emailSubject.trim() || !emailBody.trim())) {
+      setActionError({ message: t.review.validationEmail });
+      return false;
+    }
+    if ((channelChoice === 'whatsapp' || channelChoice === 'both') && !whatsappSafe.text.trim()) {
+      setActionError({ message: t.review.validationWhatsapp });
+      return false;
+    }
+    return true;
+  };
+
+  const handleCopyFallbackReport = async () => {
+    const textToCopy =
+      channelChoice === 'whatsapp' ? whatsappSafe.text : `${emailSubject}\n\n${emailBody}`;
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      addToast({ type: 'success', title: t.result.copied });
+    } catch {
+      addToast({ type: 'error', title: t.system.unavailableTitle });
+    }
+  };
+
   const handleSaveDraftOnly = async () => {
     if (guestBlocked) {
       router.push('/signin?next=review');
       return;
     }
-
+    if (submittingRef.current) return;
     setActionError(null);
+    if (!validateBeforeSubmit()) return;
+
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const payload = buildServerPayload();
@@ -275,6 +326,7 @@ export default function ReviewApprovePage() {
         });
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -284,8 +336,14 @@ export default function ReviewApprovePage() {
       router.push('/signin?next=review');
       return;
     }
-
+    if (submittingRef.current) return;
     setActionError(null);
+    if (!validateBeforeSubmit()) {
+      setConfirmModalOpen(false);
+      return;
+    }
+
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const payload = buildServerPayload();
@@ -362,12 +420,12 @@ export default function ReviewApprovePage() {
         const waApproval = await gmailService.issueApproval({
           channelId: 'ke_whatsapp',
           subject: '',
-          body: whatsappText,
+          body: whatsappSafe.text,
         });
 
         const waRes = await whatsappService.openWhatsApp({
           channelId: 'ke_whatsapp',
-          text: whatsappText,
+          text: whatsappSafe.text,
           approvalToken: waApproval.approvalToken,
           complaintId: serverComplaint?.id,
           complaintPayload: serverComplaint ? undefined : payload,
@@ -382,11 +440,8 @@ export default function ReviewApprovePage() {
         }
 
         if (typeof window !== 'undefined') {
-          const link = document.createElement('a');
-          link.href = waRes.url;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          link.click();
+          const popup = window.open(waRes.url, '_blank', 'noopener,noreferrer');
+          setWhatsappPopupBlocked(!popup);
         }
         notifyActiveLiveSessionOutcome('WhatsApp opened');
       }
@@ -428,6 +483,7 @@ export default function ReviewApprovePage() {
         });
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -449,6 +505,36 @@ export default function ReviewApprovePage() {
           >
             {t.nav.signIn}
           </Link>
+        </div>
+      </main>
+    );
+  }
+
+  if (isEmptyDraft) {
+    return (
+      <main className="w-[92%] max-w-md mx-auto py-14">
+        <div className="rounded-[28px] bg-surface border border-white/[0.08] p-6 sm:p-8 flex flex-col items-center text-center gap-5">
+          <div className="w-14 h-14 rounded-full bg-lavender/15 border border-lavender/35 text-lavender flex items-center justify-center">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="font-heading text-2xl font-light text-white">{t.review.emptyTitle}</h1>
+            <p className="text-sm text-secondary-text mt-2 leading-relaxed">{t.review.emptyDesc}</p>
+          </div>
+          <div className="w-full flex flex-col gap-3">
+            <Link
+              href="/voice"
+              className="min-h-[48px] w-full px-6 py-3 rounded-full bg-primary text-on-primary text-sm font-semibold inline-flex items-center justify-center"
+            >
+              {t.landing.startVoice}
+            </Link>
+            <Link
+              href="/"
+              className="min-h-[48px] w-full px-6 py-3 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-sm font-medium text-white inline-flex items-center justify-center"
+            >
+              {t.safety.backHome}
+            </Link>
+          </div>
         </div>
       </main>
     );
@@ -478,6 +564,37 @@ export default function ReviewApprovePage() {
         </h1>
         <p className="text-sm sm:text-base text-secondary-text">{t.review.subtitle}</p>
       </div>
+
+      {/* Electrical Hazard Blocked Banner */}
+      {fields.hazardDetected && (
+        <div
+          role="alert"
+          className="rounded-[24px] bg-emergency/15 border border-emergency p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-emergency shrink-0 mt-0.5" />
+            <p className="text-sm font-medium text-white leading-relaxed">
+              {t.review.hazardBlocked}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <a
+              href="tel:118"
+              className="min-h-[44px] px-4 py-2 rounded-full bg-emergency text-on-emergency text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <PhoneCall className="w-3.5 h-3.5" />
+              <span>{t.safety.call118}</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => setHazardOverlayOpen(true)}
+              className="min-h-[44px] px-4 py-2 rounded-full bg-surface-2 border border-white/15 text-white text-xs font-medium cursor-pointer"
+            >
+              {t.safety.badge}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Inline Error Alert (e.g., Gmail scope declined/expired or API failure) */}
       {actionError && (
@@ -520,6 +637,14 @@ export default function ReviewApprovePage() {
               className="min-h-[44px] px-4 py-2 rounded-full bg-surface-2 border border-white/15 text-white text-xs font-medium cursor-pointer"
             >
               Switch to WhatsApp
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyFallbackReport}
+              className="min-h-[44px] px-4 py-2 rounded-full bg-surface-2 border border-white/15 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5 text-lavender" />
+              <span>{t.result.copyReport}</span>
             </button>
           </div>
         </div>
@@ -598,12 +723,13 @@ export default function ReviewApprovePage() {
               <span>{t.voice.fields.category}</span>
               <select
                 value={effectiveCategory}
-                onChange={(e) =>
+                onChange={(e) => {
                   updateFields({
                     category: e.target.value as ComplaintCategory,
                     categoryConfidence: 1,
-                  })
-                }
+                  });
+                  setSummaryConfirmed(false);
+                }}
                 className="min-h-[44px] bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
               >
                 {CATEGORIES.map((c) => (
@@ -619,7 +745,11 @@ export default function ReviewApprovePage() {
               <input
                 type="text"
                 value={fields.area || ''}
-                onChange={(e) => updateFields({ area: e.target.value || null })}
+                onChange={(e) => {
+                  updateFields({ area: e.target.value || null });
+                  setSummaryConfirmed(false);
+                  setActionError(null);
+                }}
                 placeholder="e.g. Gulshan-e-Iqbal, Block 13-D"
                 className="min-h-[44px] bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
               />
@@ -630,7 +760,10 @@ export default function ReviewApprovePage() {
               <input
                 type="text"
                 value={fields.startedAt || ''}
-                onChange={(e) => updateFields({ startedAt: e.target.value || null })}
+                onChange={(e) => {
+                  updateFields({ startedAt: e.target.value || null });
+                  setSummaryConfirmed(false);
+                }}
                 placeholder="e.g. Last night, 11:30 PM"
                 className="min-h-[44px] bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
               />
@@ -640,7 +773,10 @@ export default function ReviewApprovePage() {
               <span>{t.voice.fields.impact}</span>
               <select
                 value={fields.impact || 'unknown'}
-                onChange={(e) => updateFields({ impact: e.target.value as ImpactLevel })}
+                onChange={(e) => {
+                  updateFields({ impact: e.target.value as ImpactLevel });
+                  setSummaryConfirmed(false);
+                }}
                 className="min-h-[44px] bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
               >
                 {IMPACTS.map((imp) => (
@@ -656,7 +792,10 @@ export default function ReviewApprovePage() {
               <input
                 type="text"
                 value={fields.consumerNumber || ''}
-                onChange={(e) => updateFields({ consumerNumber: e.target.value || null })}
+                onChange={(e) => {
+                  updateFields({ consumerNumber: e.target.value || null });
+                  setSummaryConfirmed(false);
+                }}
                 placeholder="Optional (e.g. LA-8834912)"
                 className="min-h-[44px] bg-surface-2 border border-white/15 rounded-xl px-3 py-2.5 text-sm text-white"
               />
@@ -765,26 +904,45 @@ export default function ReviewApprovePage() {
               <input
                 type="text"
                 value={emailSubject}
-                onChange={(e) => setEditedSubject(e.target.value)}
+                onChange={(e) => {
+                  setEditedSubject(e.target.value);
+                  setSummaryConfirmed(false);
+                  setActionError(null);
+                }}
                 className="min-h-[44px] w-full rounded-xl bg-surface-2 border border-white/10 px-4 py-2.5 text-sm text-white focus:outline-2 focus:outline-primary"
               />
             </label>
             <textarea
               rows={8}
               value={emailBody}
-              onChange={(e) => setEditedBody(e.target.value)}
+              onChange={(e) => {
+                setEditedBody(e.target.value);
+                setSummaryConfirmed(false);
+                setActionError(null);
+              }}
               aria-label={t.review.previewTabs.email}
               className="w-full rounded-2xl bg-surface-2 border border-white/10 p-4 text-sm text-white leading-relaxed focus:outline-2 focus:outline-primary"
             />
           </div>
         ) : (
-          <textarea
-            rows={7}
-            value={whatsappText}
-            onChange={(e) => setEditedWhatsapp(e.target.value)}
-            aria-label={t.review.previewTabs.whatsapp}
-            className="w-full rounded-2xl bg-surface-2 border border-white/10 p-4 text-sm text-white leading-relaxed focus:outline-2 focus:outline-primary"
-          />
+          <div className="flex flex-col gap-2">
+            <textarea
+              rows={7}
+              value={whatsappText}
+              onChange={(e) => {
+                setEditedWhatsapp(e.target.value);
+                setSummaryConfirmed(false);
+                setActionError(null);
+              }}
+              aria-label={t.review.previewTabs.whatsapp}
+              className="w-full rounded-2xl bg-surface-2 border border-white/10 p-4 text-sm text-white leading-relaxed focus:outline-2 focus:outline-primary"
+            />
+            {whatsappSafe.truncated && (
+              <p className="text-xs text-lavender px-1" role="status">
+                {t.review.whatsappTruncated}
+              </p>
+            )}
+          </div>
         )}
       </section>
 
@@ -794,8 +952,9 @@ export default function ReviewApprovePage() {
           <input
             type="checkbox"
             checked={summaryConfirmed}
+            disabled={fields.hazardDetected}
             onChange={(e) => setSummaryConfirmed(e.target.checked)}
-            className="w-5 h-5 rounded accent-[#C7FF32] cursor-pointer shrink-0"
+            className="w-5 h-5 rounded accent-[#C7FF32] cursor-pointer shrink-0 disabled:opacity-40"
           />
           <span className="text-sm sm:text-base font-medium text-white">
             {t.review.confirmCheckbox}
@@ -805,18 +964,23 @@ export default function ReviewApprovePage() {
         <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
           <button
             type="button"
-            disabled={submitting}
+            disabled={submitting || fields.hazardDetected}
             onClick={handleSaveDraftOnly}
-            className="min-h-[48px] flex-1 sm:flex-initial px-5 py-3 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-sm font-medium text-white cursor-pointer disabled:opacity-50"
+            className="min-h-[48px] flex-1 sm:flex-initial px-5 py-3 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-sm font-medium text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {submitting ? t.orbStates.connecting : t.review.saveDraftBtn}
           </button>
 
           <motion.button
             type="button"
-            whileTap={summaryConfirmed ? { scale: 0.97 } : undefined}
-            disabled={!summaryConfirmed || submitting}
-            onClick={() => setConfirmModalOpen(true)}
+            whileTap={summaryConfirmed && !fields.hazardDetected ? { scale: 0.97 } : undefined}
+            disabled={!summaryConfirmed || submitting || fields.hazardDetected}
+            onClick={() => {
+              setActionError(null);
+              if (validateBeforeSubmit()) {
+                setConfirmModalOpen(true);
+              }
+            }}
             className="min-h-[48px] flex-1 sm:flex-initial px-7 py-3 rounded-full bg-primary hover:bg-primary-bright text-on-primary text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all hover:shadow-[0_0_26px_rgba(199,255,50,0.4)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             <ShieldCheck className="w-4 h-4" />
@@ -854,7 +1018,7 @@ export default function ReviewApprovePage() {
               </p>
             )}
             <pre className="whitespace-pre-wrap font-sans text-xs sm:text-sm text-white/90 leading-relaxed">
-              {channelChoice === 'whatsapp' ? whatsappText : emailBody}
+              {channelChoice === 'whatsapp' ? whatsappSafe.text : emailBody}
             </pre>
           </div>
 

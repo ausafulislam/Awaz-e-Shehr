@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Inter, Manrope, Noto_Naskh_Arabic, Noto_Nastaliq_Urdu } from 'next/font/google';
 import './globals.css';
 import { GlobalOverlays } from '@/components/layout/GlobalOverlays';
@@ -37,7 +37,7 @@ export const metadata: Metadata = {
       { url: '/icons/icon.svg', type: 'image/svg+xml' },
       { url: '/icons/icon-192x192.png', sizes: '192x192', type: 'image/png' },
     ],
-    apple: '/icons/icon-192x192.png',
+    apple: { url: '/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
   },
   appleWebApp: {
     capable: true,
@@ -49,6 +49,13 @@ export const metadata: Metadata = {
     description:
       'Your voice. Your city. Your solution. Independent AI assistant for preparing electricity complaints in Urdu or English.',
   },
+};
+
+export const viewport: Viewport = {
+  themeColor: '#050505',
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

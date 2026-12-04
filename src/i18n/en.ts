@@ -7,14 +7,11 @@ export interface TranslationDictionary {
   nav: {
     home: string;
     voice: string;
-    voiceAssistant: string;
     complaints: string;
     help: string;
     settings: string;
     signIn: string;
     signOut: string;
-    menu: string;
-    closeMenu: string;
   };
   landing: {
     heroTitle: string;
@@ -28,7 +25,6 @@ export interface TranslationDictionary {
     }[];
     recentTitle: string;
     seeAll: string;
-    aiOnline: string;
   };
   signin: {
     title: string;
@@ -100,6 +96,8 @@ export interface TranslationDictionary {
     detailsTitle: string;
     viewDetails: string;
     proceedReview: string;
+    retryVoice: string;
+    micRevoked: string;
     fields: {
       category: string;
       area: string;
@@ -152,6 +150,13 @@ export interface TranslationDictionary {
     approvalModalBothDesc: string;
     cancel: string;
     confirmSend: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    hazardBlocked: string;
+    whatsappTruncated: string;
+    validationArea: string;
+    validationEmail: string;
+    validationWhatsapp: string;
   };
   result: {
     title: string;
@@ -167,6 +172,9 @@ export interface TranslationDictionary {
     saveRefBtn: string;
     newComplaintBtn: string;
     viewComplaintsBtn: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    popupBlockedBanner: string;
   };
   complaints: {
     title: string;
@@ -236,6 +244,11 @@ export interface TranslationDictionary {
     pwaTitle: string;
     pwaDesc: string;
     pwaInstallBtn: string;
+    pwaUpdateTitle: string;
+    pwaUpdateDesc: string;
+    pwaUpdateBtn: string;
+    pwaIosHint: string;
+    pwaManualHint: string;
     dismiss: string;
   };
 }
@@ -249,14 +262,11 @@ export const en: TranslationDictionary = {
   nav: {
     home: 'Home',
     voice: 'Voice',
-    voiceAssistant: 'Voice Assistant',
     complaints: 'My Complaints',
     help: 'Help & Privacy',
     settings: 'Settings',
     signIn: 'Sign in',
     signOut: 'Sign out',
-    menu: 'Open navigation menu',
-    closeMenu: 'Close navigation menu',
   },
   landing: {
     heroTitle: 'Your electricity problem. Sorted by voice.',
@@ -281,7 +291,6 @@ export const en: TranslationDictionary = {
     ],
     recentTitle: 'Recent activity',
     seeAll: 'See all',
-    aiOnline: 'Voice AI Ready',
   },
   signin: {
     title: 'Sign in with Google',
@@ -378,6 +387,8 @@ export const en: TranslationDictionary = {
     detailsTitle: 'Complaint Details',
     viewDetails: 'Details',
     proceedReview: 'Review & approve',
+    retryVoice: 'Retry voice',
+    micRevoked: 'Microphone disconnected. Switched to text mode.',
     fields: {
       category: 'Category',
       area: 'Area',
@@ -449,6 +460,13 @@ export const en: TranslationDictionary = {
     approvalModalBothDesc: 'You are about to send this from your Gmail AND open WhatsApp for',
     cancel: 'Cancel',
     confirmSend: 'Send',
+    emptyTitle: 'No active complaint draft',
+    emptyDesc: 'Start a voice or text session first so Awaz-e-Shehr can prepare your complaint summary.',
+    hazardBlocked: 'Electrical hazard flagged. Sending is paused—stay clear and call 118.',
+    whatsappTruncated: 'Message trimmed to 1,800 characters for safe WhatsApp link sharing.',
+    validationArea: 'Please enter your area or locality before continuing.',
+    validationEmail: 'Email subject and message body cannot be empty.',
+    validationWhatsapp: 'WhatsApp message text cannot be empty.',
   },
   result: {
     title: 'Action Complete',
@@ -464,6 +482,9 @@ export const en: TranslationDictionary = {
     saveRefBtn: 'Save reference',
     newComplaintBtn: 'New complaint',
     viewComplaintsBtn: 'My Complaints',
+    emptyTitle: 'No recent complaint result',
+    emptyDesc: 'View your saved complaints or start a new complaint.',
+    popupBlockedBanner: 'Your browser blocked auto-opening WhatsApp. Tap "Open WhatsApp" below to send.',
   },
   complaints: {
     title: 'My Complaints',
@@ -549,6 +570,11 @@ export const en: TranslationDictionary = {
     pwaTitle: 'Install Awaz-e-Shehr',
     pwaDesc: 'Add to your home screen for one-tap voice access during power outages.',
     pwaInstallBtn: 'Install app',
+    pwaUpdateTitle: 'Update available',
+    pwaUpdateDesc: 'Refresh to load the latest version.',
+    pwaUpdateBtn: 'Refresh',
+    pwaIosHint: 'In Safari, tap Share and then "Add to Home Screen".',
+    pwaManualHint: 'Use your browser menu and select "Install app" or "Add to Home Screen".',
     dismiss: 'Dismiss',
   },
 };

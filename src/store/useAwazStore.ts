@@ -82,6 +82,7 @@ interface AwazStoreState {
   latestResultRecord: ComplaintRecord | null;
   latestStatuses: ComplaintStatusLabel[];
   lastWhatsappUrl: string | null;
+  whatsappPopupBlocked: boolean;
 
   // Complaints History
   complaints: ComplaintRecord[];
@@ -138,6 +139,7 @@ interface AwazStoreState {
   ) => void;
   upsertComplaintResult: (record: ComplaintRecord, whatsappUrl?: string | null) => void;
   setLastWhatsappUrl: (url: string | null) => void;
+  setWhatsappPopupBlocked: (blocked: boolean) => void;
 
   loadComplaints: (force?: boolean) => Promise<void>;
   saveNewComplaint: (
@@ -195,6 +197,7 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
   latestResultRecord: null,
   latestStatuses: [],
   lastWhatsappUrl: null,
+  whatsappPopupBlocked: false,
 
   complaints: [],
   complaintsLoading: false,
@@ -214,31 +217,58 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
   setFirebaseConfigError: (firebaseConfigError) => set({ firebaseConfigError }),
 
   setUserSession: (user, gmailAccessToken) =>
-    set((state) => ({
-      user: user
-        ? {
-            ...user,
-            gmailConnected: Boolean(
-              gmailAccessToken ?? (state.user?.uid === user.uid ? state.gmailAccessToken : null)
-            ),
-          }
-        : null,
-      gmailAccessToken:
-        gmailAccessToken !== undefined
-          ? gmailAccessToken
-          : user && state.user?.uid === user.uid
-          ? state.gmailAccessToken
+    set((state) => {
+      const sameUser = Boolean(user && state.user?.uid === user.uid);
+      return {
+        user: user
+          ? {
+              ...user,
+              gmailConnected: Boolean(
+                gmailAccessToken ?? (sameUser ? state.gmailAccessToken : null)
+              ),
+            }
           : null,
-      complaintsLoadedForUid:
-        user && state.user?.uid === user.uid ? state.complaintsLoadedForUid : null,
-    })),
+        gmailAccessToken:
+          gmailAccessToken !== undefined
+            ? gmailAccessToken
+            : sameUser
+            ? state.gmailAccessToken
+            : null,
+        complaints: sameUser ? state.complaints : [],
+        complaintsLoadedForUid: sameUser ? state.complaintsLoadedForUid : null,
+        fields: sameUser ? state.fields : { ...EMPTY_FIELDS },
+        transcript: sameUser ? state.transcript : [],
+        latestResultRecord: sameUser ? state.latestResultRecord : null,
+        latestStatuses: sameUser ? state.latestStatuses : [],
+        lastWhatsappUrl: sameUser ? state.lastWhatsappUrl : null,
+        whatsappPopupBlocked: sameUser ? state.whatsappPopupBlocked : false,
+        consentAccepted: sameUser ? state.consentAccepted : false,
+        saveTranscriptOptIn: sameUser ? state.saveTranscriptOptIn : false,
+      };
+    }),
 
   signInWithGoogle: async (options) => {
+    const previousUid = get().user?.uid;
     const profile = await authService.signInWithGoogle(options);
-    set({
+    const sameUser = previousUid === profile.uid;
+    set((state) => ({
       user: profile,
-      gmailAccessToken: null,
-    });
+      gmailAccessToken: sameUser ? state.gmailAccessToken : null,
+      ...(sameUser
+        ? {}
+        : {
+            complaints: [],
+            complaintsLoadedForUid: null,
+            fields: { ...EMPTY_FIELDS },
+            transcript: [],
+            latestResultRecord: null,
+            latestStatuses: [],
+            lastWhatsappUrl: null,
+            whatsappPopupBlocked: false,
+            consentAccepted: false,
+            saveTranscriptOptIn: false,
+          }),
+    }));
     await get().loadComplaints(true);
     return profile;
   },
@@ -265,9 +295,11 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
       sessionSecondsElapsed: 0,
       orbState: 'idle',
       audioLevel: 0,
+      frequencyData: new Array(40).fill(0),
       latestResultRecord: null,
       latestStatuses: [],
       lastWhatsappUrl: null,
+      whatsappPopupBlocked: false,
     });
   },
 
@@ -401,6 +433,7 @@ export const useAwazStore = create<AwazStoreState>((set, get) => ({
     }),
 
   setLastWhatsappUrl: (lastWhatsappUrl) => set({ lastWhatsappUrl }),
+  setWhatsappPopupBlocked: (whatsappPopupBlocked) => set({ whatsappPopupBlocked }),
 
   loadComplaints: async (force = false) => {
     const currentUser = get().user;

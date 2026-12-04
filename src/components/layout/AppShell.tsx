@@ -11,9 +11,7 @@ import {
   History,
   Home,
   Info,
-  LogIn,
   LogOut,
-  Menu,
   Mic,
   Settings,
   SlidersHorizontal,
@@ -22,7 +20,41 @@ import {
 } from 'lucide-react';
 import { getDictionary } from '@/i18n';
 import { useAwazStore } from '@/store/useAwazStore';
+import type { UserProfile } from '@/types/awaz';
 import { TopographicBackground } from './TopographicBackground';
+
+function UserAvatar({
+  user,
+  sizeClass = 'w-8 h-8 text-xs',
+}: {
+  user: UserProfile;
+  sizeClass?: string;
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showPhoto = Boolean(user.photoURL && failedUrl !== user.photoURL);
+
+  if (showPhoto && user.photoURL) {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img
+        src={user.photoURL}
+        alt={user.displayName}
+        referrerPolicy="no-referrer"
+        onError={() => setFailedUrl(user.photoURL ?? null)}
+        className={`${sizeClass} rounded-full object-cover shrink-0 border border-primary/40`}
+      />
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className={`${sizeClass} rounded-full bg-primary text-on-primary font-semibold flex items-center justify-center shrink-0`}
+    >
+      {user.initials}
+    </span>
+  );
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -46,12 +78,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isVoiceRoute = pathname === '/voice';
   const isRtl = language === 'ur';
 
-  const [drawerPath, setDrawerPath] = useState<string | null>(null);
-  const drawerOpen = drawerPath === pathname && !isVoiceRoute;
-  const setDrawerOpen = (open: boolean) => setDrawerPath(open ? pathname : null);
-  const drawerRef = useRef<HTMLElement | null>(null);
-  const hamburgerBtnRef = useRef<HTMLButtonElement | null>(null);
-  const prevFocusedRef = useRef<HTMLElement | null>(null);
+  const [accountMenuPath, setAccountMenuPath] = useState<string | null>(null);
+  const accountMenuOpen = accountMenuPath === pathname && Boolean(user) && !isVoiceRoute;
+  const accountMenuContainerRef = useRef<HTMLDivElement | null>(null);
+  const avatarButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const t = getDictionary(language);
 
@@ -88,56 +118,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [setIsOffline, setDemoControlsOpen]);
 
-  // Focus trap & Escape handler for Hamburger Slide-in Drawer
+  // Close mobile account popover on outside tap or Escape
   useEffect(() => {
-    if (!drawerOpen) return;
-    prevFocusedRef.current = document.activeElement as HTMLElement | null;
+    if (!accountMenuOpen) return;
 
-    const getFocusable = (): HTMLElement[] => {
-      if (!drawerRef.current) return [];
-      return Array.from(
-        drawerRef.current.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        )
-      );
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (accountMenuContainerRef.current && target && !accountMenuContainerRef.current.contains(target)) {
+        setAccountMenuPath(null);
+      }
     };
-
-    const timer = setTimeout(() => {
-      const items = getFocusable();
-      items[0]?.focus();
-    }, 30);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        setDrawerPath(null);
-        return;
-      }
-      if (e.key === 'Tab') {
-        const items = getFocusable();
-        if (items.length === 0) return;
-        const first = items[0];
-        const last = items[items.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
+        setAccountMenuPath(null);
+        avatarButtonRef.current?.focus();
       }
     };
 
-    const fallbackBtn = hamburgerBtnRef.current;
-    document.body.style.overflow = 'hidden';
+    window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      clearTimeout(timer);
-      document.body.style.overflow = '';
+      window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
-      (prevFocusedRef.current || fallbackBtn)?.focus();
     };
-  }, [drawerOpen]);
+  }, [accountMenuOpen]);
 
   const navItems = [
     { href: '/', label: t.nav.home, icon: Home },
@@ -146,13 +152,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: '/settings', label: t.nav.settings, icon: Settings },
   ];
 
-  const drawerNavItems = [
-    { href: '/', label: t.nav.home, icon: Home },
-    { href: '/voice', label: t.nav.voiceAssistant, icon: Mic },
-    { href: '/complaints', label: t.nav.complaints, icon: History },
-    { href: '/help', label: t.nav.help, icon: HelpCircle },
-    { href: '/settings', label: t.nav.settings, icon: Settings },
-  ];
+  const handleSignOut = async () => {
+    setAccountMenuPath(null);
+    await signOut();
+    router.push('/');
+  };
 
   return (
     <div
@@ -227,9 +231,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Top Navigation Bar (hidden on /voice which uses its own minimal header) */}
       {!isVoiceRoute && (
-        <header className="relative z-30 w-full border-b border-white/[0.08] bg-page/80 backdrop-blur-md">
-          <div className="w-[92%] max-w-[1340px] mx-auto py-3.5 flex items-center justify-between gap-3">
-            {/* Logo mark + Awaz-e-Shehr ONLY (no tagline in header) */}
+        <header className="relative z-30 w-full border-b border-white/[0.08] bg-page/80 backdrop-blur-md pt-[env(safe-area-inset-top)]">
+          <div className="w-[92%] max-w-[1340px] mx-auto py-3.5 flex items-center justify-between gap-2 sm:gap-3">
+            {/* Logo mark + Awaz-e-Shehr ONLY */}
             <Link
               href="/"
               className="flex items-center gap-2.5 sm:gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded-full pr-2 min-w-0"
@@ -277,7 +281,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Link>
             </nav>
 
-            {/* Right Controls: Language Switcher + Auth + Hamburger (mobile/tablet) */}
+            {/* Right Controls: Language Switcher + Account */}
             <div className="flex items-center gap-2 shrink-0">
               <div
                 className="flex items-center bg-surface border border-white/[0.08] rounded-full p-0.5 sm:p-1"
@@ -308,29 +312,89 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </button>
               </div>
 
-              {/* Auth status shown on sm+ (always accessible in Hamburger Drawer on small phones) */}
+              {/* Mobile / Tablet (< lg) Compact Account Avatar Popover or Sign-in */}
+              <div ref={accountMenuContainerRef} className="relative lg:hidden">
+                {user ? (
+                  <>
+                    <button
+                      ref={avatarButtonRef}
+                      type="button"
+                      onClick={() =>
+                        setAccountMenuPath(accountMenuOpen ? null : pathname)
+                      }
+                      aria-label={user.displayName}
+                      aria-expanded={accountMenuOpen}
+                      aria-haspopup="dialog"
+                      className="min-w-[48px] min-h-[48px] w-12 h-12 rounded-full bg-surface hover:bg-surface-2 border border-primary/40 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <UserAvatar user={user} sizeClass="w-8 h-8 text-xs" />
+                    </button>
+
+                    <AnimatePresence>
+                      {accountMenuOpen && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                          transition={{ duration: reduceMotion ? 0.08 : 0.16 }}
+                          role="dialog"
+                          aria-label={user.displayName}
+                          className="absolute end-0 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-[20px] bg-surface border border-white/[0.12] p-4 shadow-2xl z-50 flex flex-col gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <UserAvatar user={user} sizeClass="w-10 h-10 text-sm" />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-semibold text-white truncate">
+                                {user.displayName}
+                              </p>
+                              <p className="text-xs text-secondary-text truncate">
+                                {user.email}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="pt-2 border-t border-white/[0.08]">
+                            <button
+                              type="button"
+                              onClick={handleSignOut}
+                              className="min-h-[48px] w-full px-4 py-2.5 rounded-full bg-emergency/15 hover:bg-emergency/25 border border-emergency/35 text-emergency text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              <LogOut className="w-4 h-4 shrink-0" />
+                              <span>{t.nav.signOut}</span>
+                            </button>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </>
+                ) : (
+                  <Link
+                    href="/signin"
+                    className="min-h-[44px] inline-flex items-center px-3.5 py-2 rounded-full bg-surface hover:bg-surface-2 border border-white/10 text-xs font-medium text-white transition-colors whitespace-nowrap"
+                  >
+                    {t.nav.signIn}
+                  </Link>
+                )}
+              </div>
+
+              {/* Desktop (lg+) User Profile Link + Sign out / Sign in */}
               {user ? (
-                <div className="hidden sm:flex items-center gap-2">
+                <div className="hidden lg:flex items-center gap-2">
                   <Link
                     href="/settings"
                     className="min-h-[44px] flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface border border-primary/40 hover:bg-surface-2 transition-colors"
                     aria-label={user.displayName}
                   >
-                    <span className="w-6 h-6 rounded-full bg-primary text-on-primary text-xs font-semibold flex items-center justify-center shrink-0">
-                      {user.initials}
-                    </span>
+                    <UserAvatar user={user} sizeClass="w-6 h-6 text-xs" />
                     <span className="hidden xl:inline text-xs font-medium text-white max-w-[140px] truncate">
                       {user.displayName}
                     </span>
                   </Link>
                   <button
                     type="button"
-                    onClick={async () => {
-                      await signOut();
-                      router.push('/');
-                    }}
+                    onClick={handleSignOut}
                     aria-label={t.nav.signOut}
-                    className="hidden lg:inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface border border-white/[0.08] text-secondary-text hover:text-emergency hover:border-emergency/40 transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface border border-white/[0.08] text-secondary-text hover:text-emergency hover:border-emergency/40 transition-colors cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
                   </button>
@@ -338,209 +402,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               ) : (
                 <Link
                   href="/signin"
-                  className="hidden sm:inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-full bg-surface hover:bg-surface-2 border border-white/10 text-xs sm:text-sm font-medium text-white transition-colors"
+                  className="hidden lg:inline-flex min-h-[44px] items-center gap-2 px-4 py-2 rounded-full bg-surface hover:bg-surface-2 border border-white/10 text-xs sm:text-sm font-medium text-white transition-colors"
                 >
                   {t.nav.signIn}
                 </Link>
               )}
-
-              {/* Hamburger Menu Button on mobile & tablet (< lg), 48x48 touch target */}
-              <button
-                ref={hamburgerBtnRef}
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                aria-label={t.nav.menu}
-                aria-expanded={drawerOpen}
-                aria-controls="mobile-nav-drawer"
-                className="lg:hidden min-w-[48px] min-h-[48px] w-12 h-12 rounded-full bg-surface hover:bg-surface-2 border border-white/[0.08] flex items-center justify-center text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                <Menu className="w-5 h-5" />
-              </button>
             </div>
           </div>
         </header>
       )}
 
-      {/* Slide-in Hamburger Drawer (always slides in smoothly from the right edge in LTR & RTL) */}
-      <AnimatePresence>
-        {drawerOpen && !isVoiceRoute && (
-          <div className="fixed inset-0 z-50 lg:hidden">
-            {/* Backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: reduceMotion ? 0.1 : 0.2 }}
-              onClick={() => setDrawerOpen(false)}
-              className="fixed inset-0 bg-black/75 backdrop-blur-md"
-              aria-hidden="true"
-            />
-
-            {/* Drawer Panel sliding in from the right */}
-            <motion.aside
-              id="mobile-nav-drawer"
-              ref={drawerRef}
-              role="dialog"
-              aria-modal="true"
-              aria-label={t.nav.menu}
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={
-                reduceMotion
-                  ? { duration: 0.12 }
-                  : { type: 'spring', stiffness: 320, damping: 32 }
-              }
-              className="fixed inset-y-0 right-0 z-50 w-[min(88vw,380px)] bg-page border-l border-white/[0.08] shadow-2xl flex flex-col justify-between overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
-            >
-              <div className="flex flex-col gap-5">
-                {/* Drawer Header */}
-                <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-full bg-surface border border-white/10 flex items-center justify-center shrink-0">
-                      <svg className="w-4 h-4 text-primary" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <path
-                          d="M4 12H7L9.5 6L13 18L15.5 10L17.5 12H20"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    </div>
-                    <span className="font-heading text-base font-semibold text-white truncate">
-                      {t.appName}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setDrawerOpen(false)}
-                    aria-label={t.nav.closeMenu}
-                    className="min-w-[48px] min-h-[48px] w-12 h-12 rounded-full bg-surface hover:bg-surface-2 border border-white/[0.08] flex items-center justify-center text-white cursor-pointer"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-
-                {/* User Account Card */}
-                {user ? (
-                  <div className="rounded-2xl bg-surface border border-white/[0.08] p-4 flex items-center gap-3">
-                    <span className="w-10 h-10 rounded-full bg-primary text-on-primary text-sm font-semibold flex items-center justify-center shrink-0">
-                      {user.initials}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-white truncate">{user.displayName}</p>
-                      <p className="text-xs text-secondary-text truncate">{user.email}</p>
-                    </div>
-                  </div>
-                ) : null}
-
-                {/* Drawer Nav Links */}
-                <nav aria-label="Drawer navigation" className="flex flex-col gap-2">
-                  {drawerNavItems.map((item) => {
-                    const Icon = item.icon;
-                    const active = pathname === item.href;
-                    return (
-                      <Link
-                        key={item.href}
-                        href={item.href}
-                        onClick={() => setDrawerOpen(false)}
-                        className={`min-h-[48px] px-4 py-3 rounded-2xl border flex items-center gap-3 text-sm font-medium transition-colors ${
-                          active
-                            ? 'bg-primary text-on-primary border-primary'
-                            : 'bg-surface hover:bg-surface-2 border-white/[0.08] text-white'
-                        }`}
-                      >
-                        <Icon
-                          className={`w-5 h-5 shrink-0 ${
-                            active ? 'text-on-primary' : 'text-primary'
-                          }`}
-                        />
-                        <span>{item.label}</span>
-                      </Link>
-                    );
-                  })}
-                </nav>
-
-                {/* Language Selector Card */}
-                <div className="rounded-2xl bg-surface border border-white/[0.08] p-4 flex flex-col gap-2.5">
-                  <span className="text-xs font-medium text-secondary-text">
-                    {t.settings.languageTitle}
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setLanguage('en')}
-                      className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-medium border cursor-pointer ${
-                        language === 'en'
-                          ? 'bg-primary text-on-primary border-primary'
-                          : 'bg-surface-2 border-white/[0.08] text-secondary-text hover:text-white'
-                      }`}
-                    >
-                      English
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLanguage('ur')}
-                      className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-medium border cursor-pointer ${
-                        language === 'ur'
-                          ? 'bg-primary text-on-primary border-primary'
-                          : 'bg-surface-2 border-white/[0.08] text-secondary-text hover:text-white'
-                      }`}
-                    >
-                      اردو (RTL)
-                    </button>
-                  </div>
-                </div>
-
-                {/* Demo Mode Note */}
-                {demoMode && (
-                  <div className="rounded-2xl bg-surface border border-white/[0.08] p-4 text-xs text-secondary-text leading-relaxed flex flex-col gap-1.5">
-                    <div className="flex items-center gap-2 text-white font-medium">
-                      <span className="w-2 h-2 rounded-full bg-primary shrink-0" />
-                      <span>{t.settings.demoModeTitle}</span>
-                    </div>
-                    <p>{t.demoBanner}</p>
-                  </div>
-                )}
-              </div>
-
-              {/* Drawer Bottom Sign in / Sign out */}
-              <div className="pt-5">
-                {user ? (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await signOut();
-                      setDrawerOpen(false);
-                      router.push('/');
-                    }}
-                    className="min-h-[48px] w-full px-5 py-3 rounded-2xl bg-emergency/15 hover:bg-emergency/25 border border-emergency/40 text-emergency text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    <span>{t.nav.signOut}</span>
-                  </button>
-                ) : (
-                  <Link
-                    href="/signin"
-                    onClick={() => setDrawerOpen(false)}
-                    className="min-h-[48px] w-full px-5 py-3 rounded-2xl bg-primary hover:bg-primary-bright text-on-primary text-sm font-semibold flex items-center justify-center gap-2"
-                  >
-                    <LogIn className="w-4 h-4" />
-                    <span>{t.nav.signIn}</span>
-                  </Link>
-                )}
-              </div>
-            </motion.aside>
-          </div>
-        )}
-      </AnimatePresence>
-
       {/* Main Content with Smooth Page Transition */}
       <div
         key={pathname}
         className={`relative z-10 flex-1 flex flex-col animate-page-enter ${
-          !isVoiceRoute ? 'pb-24 md:pb-0' : ''
+          !isVoiceRoute ? 'pb-24 lg:pb-0' : ''
         }`}
       >
         {children}
@@ -548,7 +424,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Independence Trust Footer (Desktop + Mobile non-voice) */}
       {!isVoiceRoute && (
-        <footer className="relative z-10 w-full border-t border-white/[0.08] py-5 px-4 mb-16 md:mb-0">
+        <footer className="relative z-10 w-full border-t border-white/[0.08] py-5 px-4 mb-16 lg:mb-0">
           <div className="w-[92%] max-w-[1340px] mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-secondary-text">
             <p>{t.independentNotice}</p>
             <p className="text-emergency font-medium">{t.emergencyNote}</p>
@@ -556,11 +432,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </footer>
       )}
 
-      {/* Mobile Bottom Navigation (Hidden on /voice) */}
+      {/* Mobile / Tablet Bottom Navigation (Hidden on /voice and lg+) */}
       {!isVoiceRoute && (
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-page/95 backdrop-blur-lg border-t border-white/[0.08] px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-page/95 backdrop-blur-lg border-t border-white/[0.08] px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
         >
           <div className="grid grid-cols-4 gap-1">
             {navItems.map((item) => {
@@ -588,7 +464,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Toasts Container */}
       <div
-        className="fixed bottom-24 md:bottom-6 right-4 z-[60] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"
+        className="fixed bottom-24 lg:bottom-6 end-4 z-[60] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"
         aria-live="polite"
       >
         <AnimatePresence>

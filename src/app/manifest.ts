@@ -2,15 +2,18 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Awaz-e-Shehr — Voice AI Complaint Assistant',
+    id: '/',
+    name: 'Awaz-e-Shehr',
     short_name: 'Awaz-e-Shehr',
     description:
       'Independent voice-first AI electricity complaint assistant for Karachi residents in Urdu and English.',
     start_url: '/',
+    scope: '/',
     display: 'standalone',
     background_color: '#050505',
     theme_color: '#050505',
-    orientation: 'portrait-primary',
+    orientation: 'portrait',
+    lang: 'en',
     icons: [
       {
         src: '/icons/icon-192x192.png',
@@ -20,6 +23,12 @@ export default function manifest(): MetadataRoute.Manifest {
       },
       {
         src: '/icons/icon-512x512.png',
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: '/icons/icon-maskable-512x512.png',
         sizes: '512x512',
         type: 'image/png',
         purpose: 'maskable',

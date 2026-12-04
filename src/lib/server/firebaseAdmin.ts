@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
-import { getAuth, type Auth } from 'firebase-admin/auth';
 import { getFirestore, initializeFirestore, type Firestore } from 'firebase-admin/firestore';
 import { isFirebaseAdminConfigured } from './env';
 import { ApiError } from './errors';
@@ -97,11 +96,6 @@ function initAdminApp(): App | null {
   }
 
   return cachedApp;
-}
-
-export function getAdminAuth(): Auth | null {
-  const app = initAdminApp();
-  return app ? getAuth(app) : null;
 }
 
 export function getAdminDb(): Firestore | null {

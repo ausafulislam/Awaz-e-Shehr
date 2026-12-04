@@ -21,6 +21,7 @@ import { getDictionary } from '@/i18n';
 import { useAwazStore } from '@/store/useAwazStore';
 import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
 import { formatPakistanTime } from '@/lib/hazard';
+import { getStatusBadgeClasses } from '@/lib/statusBadge';
 import { ModalShell } from '@/components/ui/ModalShell';
 import type { ComplaintCategory, ComplaintRecord } from '@/types/awaz';
 
@@ -288,15 +289,9 @@ export default function ComplaintsPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
                   <span
-                    className={`px-3 py-1 rounded-full text-[11px] font-medium ${
-                      item.status === 'Email sent from your Gmail' ||
-                      item.status === 'Reference number added'
-                        ? 'bg-primary/15 text-primary'
-                        : item.status === 'WhatsApp opened' ||
-                          item.status === 'Draft saved in your Gmail'
-                        ? 'bg-lavender/15 text-lavender'
-                        : 'bg-surface-2 text-white'
-                    }`}
+                    className={`px-3 py-1 rounded-full text-[11px] font-medium ${getStatusBadgeClasses(
+                      item.status
+                    )}`}
                   >
                     {item.status}
                   </span>
@@ -367,44 +362,44 @@ export default function ComplaintsPage() {
             </div>
 
             <div className="rounded-2xl bg-surface-2 border border-white/[0.08] p-4 grid grid-cols-2 gap-3 text-xs">
-              <div>
+              <div className="min-w-0">
                 <span className="text-secondary-text block">{t.voice.fields.category}</span>
-                <span className="text-white font-medium mt-0.5 block">
+                <span className="text-white font-medium mt-0.5 block break-words">
                   {t.voice.categories[selectedRecord.category]}
                 </span>
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-secondary-text block">{t.voice.fields.area}</span>
-                <span className="text-white font-medium mt-0.5 block">
+                <span className="text-white font-medium mt-0.5 block break-words">
                   {selectedRecord.area}
                 </span>
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-secondary-text block">{t.voice.fields.started}</span>
-                <span className="text-white font-medium mt-0.5 block">
+                <span className="text-white font-medium mt-0.5 block break-words">
                   {selectedRecord.startedAt}
                 </span>
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-secondary-text block">
                   {t.complaints.consumerMaskedLabel}
                 </span>
-                <span className="text-white font-mono mt-0.5 block">
+                <span className="text-white font-mono mt-0.5 block break-words">
                   {selectedRecord.consumerRefMasked || t.voice.notProvided}
                 </span>
               </div>
               {selectedRecord.userReference && (
-                <div className="col-span-2">
+                <div className="col-span-2 min-w-0">
                   <span className="text-secondary-text block">{t.result.refLabel}</span>
-                  <span className="text-primary font-mono mt-0.5 block">
+                  <span className="text-primary font-mono mt-0.5 block break-all">
                     {selectedRecord.userReference}
                   </span>
                 </div>
               )}
             </div>
 
-            <div className="rounded-2xl bg-surface-2 border border-white/[0.08] p-4">
-              <pre className="whitespace-pre-wrap font-sans text-xs sm:text-sm text-white/90 leading-relaxed">
+            <div className="rounded-2xl bg-surface-2 border border-white/[0.08] p-4 min-w-0">
+              <pre className="whitespace-pre-wrap break-words font-sans text-xs sm:text-sm text-white/90 leading-relaxed">
                 {selectedRecord.reportText}
               </pre>
             </div>

@@ -9,62 +9,20 @@ import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { maskConsumerRef } from '@/lib/server/mask';
 import { requireAllowedOrigin } from '@/lib/server/origin';
+import {
+  ComplaintPayloadSchema,
+  StatusLabelSchema,
+  TranscriptItemSchema,
+} from '@/lib/server/complaintSchemas';
 import { enforceUserAndIpRateLimit } from '@/lib/server/rateLimit';
 import { parseStrictBody } from '@/lib/server/validate';
 
-const ComplaintCategorySchema = z.enum([
-  'power_outage',
-  'voltage_problem',
-  'transformer_feeder',
-  'broken_wire',
-  'meter_complaint',
-  'billing_complaint',
-  'connection_inquiry',
-]);
-
-const ImpactSchema = z.enum(['single_home', 'multiple_homes', 'whole_street', 'unknown']);
-
-const StatusLabelSchema = z.enum([
-  'Draft created',
-  'Draft saved in your Gmail',
-  'Email sent from your Gmail',
-  'WhatsApp opened',
-  'User says sent',
-  'Reference number added',
-]);
-
-const TranscriptItemSchema = z
-  .object({
-    sender: z.enum(['user', 'agent', 'system']),
-    text: z.string().max(1500),
-    isUrdu: z.boolean().optional(),
-    timestamp: z.string().max(64),
-  })
-  .strict();
-
-const CreateComplaintSchema = z
-  .object({
-    category: ComplaintCategorySchema,
-    categoryConfidence: z.number().min(0).max(1),
-    area: z.string().min(1).max(200),
-    startedAt: z.string().min(1).max(160),
-    impact: ImpactSchema,
-    consumerNumber: z.string().max(40).nullable().optional(),
-    consumerRefMasked: z.string().max(40).nullable().optional(),
-    hazardFlag: z.boolean().optional(),
-    summary: z.string().min(1).max(1000),
-    reportText: z.string().min(1).max(6000),
-    emailSubject: z.string().max(300).optional(),
-    channelChoice: z.enum(['email', 'whatsapp', 'both']),
-    channelIds: z.array(z.enum(['ke_email', 'ke_whatsapp'])).min(1).max(2),
-    status: StatusLabelSchema,
-    statuses: z.array(StatusLabelSchema).min(1).max(6),
-    gmailMessageId: z.string().max(160).nullable().optional(),
-    userReference: z.string().max(100).nullable().optional(),
-    saveTranscriptOptIn: z.boolean().optional(),
-    transcript: z.array(TranscriptItemSchema).max(60).optional(),
-  })
-  .strict();
+const CreateComplaintSchema = ComplaintPayloadSchema.extend({
+  status: StatusLabelSchema,
+  statuses: z.array(StatusLabelSchema).min(1).max(6),
+  gmailMessageId: z.string().max(160).nullable().optional(),
+  userReference: z.string().max(100).nullable().optional(),
+}).strict();
 
 export async function GET(request: Request) {
   let uid: string | null = null;

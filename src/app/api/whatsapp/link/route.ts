@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { checkHazardInText } from '@/lib/hazard';
+import { checkHazardInText, formatSafeWhatsAppText } from '@/lib/hazard';
 import { consumeApprovalToken } from '@/lib/server/approval';
 import { recordAuditEvent } from '@/lib/server/audit';
 import { requireAuth } from '@/lib/server/auth';
@@ -11,49 +11,9 @@ import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { maskConsumerRef } from '@/lib/server/mask';
 import { requireAllowedOrigin } from '@/lib/server/origin';
+import { ComplaintPayloadSchema, TranscriptItemSchema } from '@/lib/server/complaintSchemas';
 import { enforceUserAndIpRateLimit } from '@/lib/server/rateLimit';
 import { parseStrictBody } from '@/lib/server/validate';
-
-const ComplaintCategorySchema = z.enum([
-  'power_outage',
-  'voltage_problem',
-  'transformer_feeder',
-  'broken_wire',
-  'meter_complaint',
-  'billing_complaint',
-  'connection_inquiry',
-]);
-
-const ImpactSchema = z.enum(['single_home', 'multiple_homes', 'whole_street', 'unknown']);
-
-const TranscriptItemSchema = z
-  .object({
-    sender: z.enum(['user', 'agent', 'system']),
-    text: z.string().max(1500),
-    isUrdu: z.boolean().optional(),
-    timestamp: z.string().max(64),
-  })
-  .strict();
-
-const ComplaintPayloadSchema = z
-  .object({
-    category: ComplaintCategorySchema,
-    categoryConfidence: z.number().min(0).max(1),
-    area: z.string().min(1).max(200),
-    startedAt: z.string().min(1).max(160),
-    impact: ImpactSchema,
-    consumerNumber: z.string().max(40).nullable().optional(),
-    consumerRefMasked: z.string().max(40).nullable().optional(),
-    hazardFlag: z.boolean().optional(),
-    summary: z.string().min(1).max(1000),
-    reportText: z.string().min(1).max(6000),
-    emailSubject: z.string().max(300).optional(),
-    channelChoice: z.enum(['email', 'whatsapp', 'both']),
-    channelIds: z.array(z.enum(['ke_email', 'ke_whatsapp'])).min(1).max(2),
-    saveTranscriptOptIn: z.boolean().optional(),
-    transcript: z.array(TranscriptItemSchema).max(60).optional(),
-  })
-  .strict();
 
 const WhatsAppLinkSchema = z
   .object({
@@ -106,7 +66,8 @@ export async function POST(request: Request) {
       throw new ApiError(500, 'DIRECTORY_ERROR', 'Invalid WhatsApp directory number.');
     }
 
-    const url = `https://wa.me/${cleanNumber}?text=${encodeURIComponent(parsed.text)}`;
+    const safeWa = formatSafeWhatsAppText(parsed.text);
+    const url = `https://wa.me/${cleanNumber}?text=${encodeURIComponent(safeWa.text)}`;
     const status = 'WhatsApp opened' as const;
 
     const db = getAdminDb();

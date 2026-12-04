@@ -67,6 +67,7 @@ export class GeminiLiveVoiceSession {
   private interimAgentId: string | null = null;
   private userTranscriptBuffer = '';
   private agentTranscriptBuffer = '';
+  private recentUserHazardWindow = '';
 
   constructor(private onNavigate: (path: string) => void) {}
 
@@ -90,6 +91,9 @@ export class GeminiLiveVoiceSession {
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.outputCtx = new AudioCtx({ sampleRate: 24000 });
+    if (this.outputCtx.state === 'suspended') {
+      this.outputCtx.resume().catch(() => {});
+    }
     this.outputGain = this.outputCtx.createGain();
     this.outputGain.gain.value = 1;
     this.outputAnalyser = this.outputCtx.createAnalyser();
@@ -125,8 +129,13 @@ export class GeminiLiveVoiceSession {
         onerror: () => {
           if (this.closed) return;
           const s = useAwazStore.getState();
-          s.setConnectionState('reconnecting');
-          s.setOrbState('error');
+          s.setServiceUnavailable(true);
+          s.setConnectionState('unavailable');
+          s.setSessionActive(false);
+          if (s.orbState !== 'hazard') {
+            s.setOrbState('error');
+          }
+          this.close();
         },
         onclose: () => {
           if (this.closed) return;
@@ -159,10 +168,29 @@ export class GeminiLiveVoiceSession {
       video: false,
     });
 
+    this.micStream.getAudioTracks().forEach((track) => {
+      track.onended = () => {
+        if (this.closed || this.muted) return;
+        this.stopMicrophoneCapture();
+        const store = useAwazStore.getState();
+        store.setMicPermission('denied');
+        store.setTextMode(true);
+        store.setIsMuted(true);
+        store.addToast({
+          type: 'warning',
+          title: 'Microphone disconnected',
+          description: 'Switched to text mode. You can continue typing or re-enable your mic.',
+        });
+      };
+    });
+
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.inputCtx = new AudioCtx();
+    if (this.inputCtx.state === 'suspended') {
+      await this.inputCtx.resume().catch(() => {});
+    }
     await this.inputCtx.audioWorklet.addModule('/pcm-processor.js');
 
     const source = this.inputCtx.createMediaStreamSource(this.micStream);
@@ -277,7 +305,7 @@ export class GeminiLiveVoiceSession {
     // User interim & final transcription
     const interimUser = content?.interimInputTranscription?.text;
     if (interimUser) {
-      this.runHazardCheck(interimUser);
+      this.runHazardCheck(`${this.recentUserHazardWindow} ${interimUser}`);
       if (this.interimUserId) {
         store.updateTranscriptMessage(this.interimUserId, {
           text: interimUser,
@@ -297,7 +325,8 @@ export class GeminiLiveVoiceSession {
     const inputTranscript = content?.inputTranscription?.text;
     if (inputTranscript) {
       this.userTranscriptBuffer += inputTranscript;
-      this.runHazardCheck(this.userTranscriptBuffer);
+      this.recentUserHazardWindow = `${this.recentUserHazardWindow} ${inputTranscript}`.slice(-500);
+      this.runHazardCheck(this.recentUserHazardWindow);
       if (this.interimUserId) {
         store.updateTranscriptMessage(this.interimUserId, {
           text: this.userTranscriptBuffer.trim(),
@@ -401,6 +430,9 @@ export class GeminiLiveVoiceSession {
     const check = checkHazardInText(text);
     if (check.hazard) {
       const store = useAwazStore.getState();
+      if (store.hazardOverlayOpen && store.fields.hazardDetected) {
+        return;
+      }
       store.updateFields({
         hazardDetected: true,
         hazardNote: check.matchedTerm,
@@ -592,11 +624,14 @@ export class GeminiLiveVoiceSession {
   }
 
   private handleUnexpectedClose(): void {
+    this.closed = true;
+    this.session = null;
     const store = useAwazStore.getState();
     store.setSessionActive(false);
-    store.setConnectionState('offline');
+    store.setServiceUnavailable(true);
+    store.setConnectionState(store.isOffline ? 'offline' : 'unavailable');
     if (store.orbState !== 'hazard') {
-      store.setOrbState('idle');
+      store.setOrbState('error');
     }
     this.cleanupResources();
   }

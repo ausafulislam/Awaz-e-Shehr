@@ -7,10 +7,9 @@ import { getMissingFirebaseAdminVars } from '@/lib/server/env';
 import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
 import { getAdminDb } from '@/lib/server/firebaseAdmin';
 import { requireAllowedOrigin } from '@/lib/server/origin';
+import { ImpactSchema } from '@/lib/server/complaintSchemas';
 import { enforceUserAndIpRateLimit } from '@/lib/server/rateLimit';
 import { parseStrictBody } from '@/lib/server/validate';
-
-const ImpactSchema = z.enum(['single_home', 'multiple_homes', 'whole_street', 'unknown']);
 
 // Client may only transition via PATCH to 'User says sent' (after WhatsApp opened)
 // or 'Reference number added' (when supplying a userReference).

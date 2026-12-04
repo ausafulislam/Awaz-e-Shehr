@@ -57,6 +57,7 @@ export function mapFirebaseUser(fbUser: User, gmailConnected = false): UserProfi
     displayName,
     email,
     initials: toInitials(fbUser.displayName, fbUser.email),
+    photoURL: fbUser.photoURL ?? null,
     gmailConnected,
   };
 }

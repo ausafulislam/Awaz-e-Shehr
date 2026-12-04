@@ -324,6 +324,10 @@ export default function AwazOrbCanvas({ state, level = 0, size = 300 }: AwazOrbP
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(size, size);
     renderer.setClearColor(0x000000, 0);
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
@@ -431,9 +435,11 @@ export default function AwazOrbCanvas({ state, level = 0, size = 300 }: AwazOrbP
 
     return () => {
       cancelAnimationFrame(rafId);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       geometry.dispose();
       material.dispose();
       renderer.dispose();
+      container.innerHTML = '';
     };
   }, [size]);
 

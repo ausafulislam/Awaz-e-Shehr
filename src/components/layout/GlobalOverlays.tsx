@@ -8,6 +8,7 @@ import { ConsentModal } from '@/components/voice/ConsentModal';
 import { MicPermissionModal } from '@/components/voice/MicPermissionModal';
 import { SafetyAlertOverlay } from '@/components/voice/SafetyAlertOverlay';
 import { SessionEndedModal } from '@/components/voice/SessionEndedModal';
+import { ServiceWorkerRegistration } from '@/components/pwa/ServiceWorkerRegistration';
 
 export function GlobalOverlays({ children }: { children: React.ReactNode }) {
   return (
@@ -19,6 +20,7 @@ export function GlobalOverlays({ children }: { children: React.ReactNode }) {
       <SafetyAlertOverlay />
       <SessionEndedModal />
       <DemoControlsDrawer />
+      <ServiceWorkerRegistration />
     </AppShell>
   );
 }

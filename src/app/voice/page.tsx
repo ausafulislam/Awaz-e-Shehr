@@ -77,6 +77,7 @@ export default function VoiceAssistantPage() {
   const setServiceUnavailable = useAwazStore((s) => s.setServiceUnavailable);
   const demoControlsOpen = useAwazStore((s) => s.demoControlsOpen);
   const setDemoControlsOpen = useAwazStore((s) => s.setDemoControlsOpen);
+  const isOffline = useAwazStore((s) => s.isOffline);
   const addToast = useAwazStore((s) => s.addToast);
 
   const [typedInput, setTypedInput] = useState('');
@@ -130,19 +131,28 @@ export default function VoiceAssistantPage() {
     simSourceRef.current = null;
   }, []);
 
-  // Register global teardown for signOut & 5-minute cap + cleanup on unmount / tab close
+  // Register global teardown for signOut & 5-minute cap + cleanup on unmount / tab close / backgrounding
   useEffect(() => {
     registerLiveSessionTeardown(teardownAllAudio);
     const onUnload = () => teardownAllAudio();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        teardownAllAudio();
+        setSessionActive(false);
+        setOrbState('idle');
+      }
+    };
     window.addEventListener('beforeunload', onUnload);
     window.addEventListener('pagehide', onUnload);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('beforeunload', onUnload);
       window.removeEventListener('pagehide', onUnload);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       registerLiveSessionTeardown(null);
       teardownAllAudio();
     };
-  }, [teardownAllAudio]);
+  }, [setOrbState, setSessionActive, teardownAllAudio]);
 
   // Start real Gemini Live session when sessionActive && voice mode && authenticated & configured
   const startRealLiveSession = useCallback(async () => {
@@ -152,7 +162,8 @@ export default function VoiceAssistantPage() {
       scenarioPlaying ||
       useMocks ||
       !firebaseConfigured ||
-      !user
+      !user ||
+      isOffline
     ) {
       return;
     }
@@ -237,27 +248,38 @@ export default function VoiceAssistantPage() {
     t.system.unavailableDesc,
     t.system.unavailableTitle,
     textMode,
+    isOffline,
     useMocks,
     user,
   ]);
 
-  // Auto-boot Live voice when user arrives at /voice with sessionActive (after MicPermissionModal)
+  // Auto-boot Live voice when user arrives at /voice with sessionActive (guarded against StrictMode double-mount)
   useEffect(() => {
     if (
-      sessionActive &&
-      !textMode &&
-      !scenarioPlaying &&
-      !useMocks &&
-      firebaseConfigured &&
-      user &&
-      !getActiveLiveSession() &&
-      !liveBootingRef.current
+      !sessionActive ||
+      textMode ||
+      scenarioPlaying ||
+      useMocks ||
+      !firebaseConfigured ||
+      !user ||
+      isOffline ||
+      serviceUnavailable ||
+      getActiveLiveSession() ||
+      liveBootingRef.current
     ) {
-      startRealLiveSession().catch(() => {});
+      return;
     }
+    const timer = window.setTimeout(() => {
+      if (!getActiveLiveSession() && !liveBootingRef.current) {
+        startRealLiveSession().catch(() => {});
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [
     firebaseConfigured,
+    isOffline,
     scenarioPlaying,
+    serviceUnavailable,
     sessionActive,
     startRealLiveSession,
     textMode,
@@ -333,6 +355,15 @@ export default function VoiceAssistantPage() {
   }, [liveModeActive, orbState, scenarioPlaying, setAudioTelemetry, useMocks]);
 
   const handleToggleMic = async () => {
+    if (liveBootingRef.current) return;
+    if (isOffline) {
+      addToast({
+        type: 'error',
+        title: t.voice.connectionLabels.offline,
+        description: t.system.offlineBanner,
+      });
+      return;
+    }
     if (configBlocked) {
       addToast({
         type: 'error',
@@ -415,15 +446,31 @@ export default function VoiceAssistantPage() {
       router.push('/signin?next=voice');
       return;
     }
+    if (isOffline) {
+      addToast({
+        type: 'error',
+        title: t.voice.connectionLabels.offline,
+        description: t.system.offlineBanner,
+      });
+      return;
+    }
+    if (fields.hazardDetected) {
+      setHazardOverlayOpen(true);
+      return;
+    }
     const text = typedInput.trim();
     if (!text || sendingText) return;
 
+    const lastUserMsg = [...transcript].reverse().find((m) => m.sender === 'user')?.text ?? '';
     setTypedInput('');
     const isUrdu = detectUrduScript(text);
     addTranscriptMessage({ sender: 'user', text, isUrdu });
 
-    // Immediate code-level hazard detection
-    const hazard = checkHazardInText(text);
+    // Immediate code-level hazard detection (single-turn and split cross-turn phrases)
+    const directHazard = checkHazardInText(text);
+    const hazard = directHazard.hazard
+      ? directHazard
+      : checkHazardInText(`${lastUserMsg} ${text}`.trim());
     if (hazard.hazard) {
       updateFields({ hazardDetected: true, hazardNote: hazard.matchedTerm });
       setHazardOverlayOpen(true);
@@ -532,9 +579,9 @@ export default function VoiceAssistantPage() {
   }
 
   return (
-    <div className="min-h-[100dvh] w-full flex flex-col justify-between bg-page overflow-x-hidden">
+    <div className="min-h-[100dvh] w-full flex flex-col justify-between bg-page overflow-x-hidden overscroll-y-none">
       {/* Minimal Voice Header — Logo mark + app name only (no tagline) + session telemetry */}
-      <header className="relative z-30 w-full border-b border-white/[0.08] px-3 sm:px-8 py-3">
+      <header className="relative z-30 w-full border-b border-white/[0.08] px-3 sm:px-8 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
         <div className="w-full max-w-[1340px] mx-auto flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -671,16 +718,34 @@ export default function VoiceAssistantPage() {
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setServiceUnavailable(false);
-                  setTextMode(true);
-                }}
-                className="min-h-[44px] px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-semibold shrink-0 cursor-pointer"
-              >
-                {t.system.useTextFallback}
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={isOffline}
+                  onClick={() => {
+                    setServiceUnavailable(false);
+                    setTextMode(false);
+                    setSessionActive(true);
+                    setOrbState('connecting');
+                    if (!useMocks) {
+                      startRealLiveSession().catch(() => {});
+                    }
+                  }}
+                  className="min-h-[44px] px-4 py-2 rounded-full bg-surface-2 hover:bg-white/10 border border-white/15 text-white text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {t.voice.retryVoice}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setServiceUnavailable(false);
+                    setTextMode(true);
+                  }}
+                  className="min-h-[44px] px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+                >
+                  {t.system.useTextFallback}
+                </button>
+              </div>
             </div>
           )}
 
@@ -824,10 +889,11 @@ export default function VoiceAssistantPage() {
             )}
             <motion.button
               type="button"
-              whileTap={{ scale: 0.94 }}
+              disabled={isOffline}
+              whileTap={!isOffline ? { scale: 0.94 } : undefined}
               onClick={handleToggleMic}
               aria-label={isMuted ? t.voice.unmute : t.voice.mute}
-              className={`relative w-[72px] h-[72px] rounded-full flex items-center justify-center shadow-xl transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary ${
+              className={`relative w-[72px] h-[72px] rounded-full flex items-center justify-center shadow-xl transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary ${
                 isMuted
                   ? 'bg-surface-2 text-secondary-text border border-white/15'
                   : 'bg-primary hover:bg-primary-bright text-on-primary shadow-[0_0_32px_rgba(199,255,50,0.4)]'

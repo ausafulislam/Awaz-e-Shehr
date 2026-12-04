@@ -7,6 +7,7 @@ import { getMissingGeminiVars, isGeminiConfigured } from '@/lib/server/env';
 import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
 import { getGeminiServerClient } from '@/lib/server/gemini';
 import { requireAllowedOrigin } from '@/lib/server/origin';
+import { ComplaintCategorySchema, ImpactSchema } from '@/lib/server/complaintSchemas';
 import { enforceUserAndIpRateLimit } from '@/lib/server/rateLimit';
 import { parseStrictBody } from '@/lib/server/validate';
 import type { ComplaintFields } from '@/types/awaz';
@@ -17,23 +18,11 @@ const AgentTurnSchema = z
     language: z.enum(['en', 'ur']),
     currentFields: z
       .object({
-        category: z
-          .enum([
-            'power_outage',
-            'voltage_problem',
-            'transformer_feeder',
-            'broken_wire',
-            'meter_complaint',
-            'billing_complaint',
-            'connection_inquiry',
-          ])
-          .nullable(),
+        category: ComplaintCategorySchema.nullable(),
         categoryConfidence: z.number().nullable(),
         area: z.string().max(200).nullable(),
         startedAt: z.string().max(160).nullable(),
-        impact: z
-          .enum(['single_home', 'multiple_homes', 'whole_street', 'unknown'])
-          .nullable(),
+        impact: ImpactSchema.nullable(),
         consumerNumber: z.string().max(40).nullable(),
         hazardDetected: z.boolean(),
         hazardNote: z.string().max(200).nullable(),

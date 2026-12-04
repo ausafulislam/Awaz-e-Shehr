@@ -90,6 +90,7 @@ export interface UserProfile {
   displayName: string;
   email: string;
   initials: string;
+  photoURL?: string | null;
   gmailConnected: boolean;
 }
 

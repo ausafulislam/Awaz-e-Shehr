@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Keyboard, Mic, MicOff, VolumeX } from 'lucide-react';
 import { getDictionary } from '@/i18n';
@@ -19,9 +19,12 @@ export function MicPermissionModal() {
   const setOrbState = useAwazStore((s) => s.setOrbState);
 
   const [checking, setChecking] = useState(false);
+  const checkingRef = useRef(false);
   const t = getDictionary(language);
 
   const handleRequestMic = async () => {
+    if (checkingRef.current) return;
+    checkingRef.current = true;
     setChecking(true);
     if (
       typeof window === 'undefined' ||
@@ -30,6 +33,7 @@ export function MicPermissionModal() {
     ) {
       setMicPermission('unsupported');
       setChecking(false);
+      checkingRef.current = false;
       return;
     }
 
@@ -51,6 +55,7 @@ export function MicPermissionModal() {
         setMicPermission('denied');
       }
     } finally {
+      checkingRef.current = false;
       setChecking(false);
     }
   };

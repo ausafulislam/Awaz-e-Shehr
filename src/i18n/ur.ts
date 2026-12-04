@@ -9,14 +9,11 @@ export const ur: TranslationDictionary = {
   nav: {
     home: 'ہوم',
     voice: 'آواز',
-    voiceAssistant: 'وائس اسسٹنٹ',
     complaints: 'میری شکایات',
     help: 'مدد اور رازداری',
     settings: 'ترتیبات',
     signIn: 'سائن ان',
     signOut: 'سائن آؤٹ',
-    menu: 'مینو کھولیں',
-    closeMenu: 'مینو بند کریں',
   },
   landing: {
     heroTitle: 'بجلی کا مسئلہ۔ آواز سے حل کریں۔',
@@ -41,7 +38,6 @@ export const ur: TranslationDictionary = {
     ],
     recentTitle: 'حالیہ سرگرمی',
     seeAll: 'سب دیکھیں',
-    aiOnline: 'وائس AI تیار ہے',
   },
   signin: {
     title: 'گوگل کے ساتھ سائن ان کریں',
@@ -137,6 +133,8 @@ export const ur: TranslationDictionary = {
     detailsTitle: 'شکایت کی تفصیلات',
     viewDetails: 'تفصیلات',
     proceedReview: 'جائزہ اور منظوری',
+    retryVoice: 'دوبارہ کوشش کریں',
+    micRevoked: 'مائیکروفون کا رابطہ منقطع ہو گیا۔ ٹیکسٹ موڈ فعال کر دیا گیا ہے۔',
     fields: {
       category: 'زمرہ',
       area: 'علاقہ',
@@ -208,6 +206,13 @@ export const ur: TranslationDictionary = {
     approvalModalBothDesc: 'آپ اپنے جی میل سے ای میل بھیجنے اور واٹس ایپ کھولنے والے ہیں بنام',
     cancel: 'منسوخ کریں',
     confirmSend: 'بھیجیں',
+    emptyTitle: 'کوئی فعال شکایت کا مسودہ نہیں',
+    emptyDesc: 'پہلے آواز یا ٹیکسٹ سیشن شروع کریں تاکہ آوازِ شہر آپ کی شکایت تیار کر سکے۔',
+    hazardBlocked: 'بجلی کے خطرے کی نشاندہی ہوئی ہے۔ بھیجنا بند ہے — دور رہیں اور 118 پر کال کریں۔',
+    whatsappTruncated: 'محفوظ واٹس ایپ لنک کے لیے پیغام 1,800 حروف تک مختصر کیا گیا ہے۔',
+    validationArea: 'جاری رکھنے سے پہلے اپنا علاقہ درج کریں۔',
+    validationEmail: 'ای میل کا موضوع اور متن خالی نہیں ہو سکتے۔',
+    validationWhatsapp: 'واٹس ایپ پیغام خالی نہیں ہو سکتا۔',
   },
   result: {
     title: 'عمل مکمل ہو گیا',
@@ -223,6 +228,9 @@ export const ur: TranslationDictionary = {
     saveRefBtn: 'حوالہ محفوظ کریں',
     newComplaintBtn: 'نئی شکایت',
     viewComplaintsBtn: 'میری شکایات',
+    emptyTitle: 'کوئی حالیہ شکایت کا نتیجہ نہیں',
+    emptyDesc: 'اپنی محفوظ شکایات دیکھیں یا نئی شکایت شروع کریں۔',
+    popupBlockedBanner: 'براؤزر نے واٹس ایپ خودکار طور پر کھولنے سے روک دیا۔ بھیجنے کے لیے نیچے "واٹس ایپ کھولیں" پر ٹیپ کریں۔',
   },
   complaints: {
     title: 'میری شکایات',
@@ -308,6 +316,11 @@ export const ur: TranslationDictionary = {
     pwaTitle: 'آوازِ شہر انسٹال کریں',
     pwaDesc: 'بجلی جانے کی صورت میں فوری رسائی کے لیے ہوم اسکرین پر شامل کریں۔',
     pwaInstallBtn: 'ایپ انسٹال کریں',
+    pwaUpdateTitle: 'نئی اپ ڈیٹ دستیاب ہے',
+    pwaUpdateDesc: 'نیا ورژن لوڈ کرنے کے لیے ریفریش کریں۔',
+    pwaUpdateBtn: 'ریفریش کریں',
+    pwaIosHint: 'سفاری میں Share پر ٹیپ کریں اور پھر "Add to Home Screen" منتخب کریں۔',
+    pwaManualHint: 'اپنے براؤزر مینو سے "Install app" یا "Add to Home Screen" منتخب کریں۔',
     dismiss: 'بند کریں',
   },
 };

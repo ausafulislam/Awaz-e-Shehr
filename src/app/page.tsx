@@ -12,13 +12,13 @@ import {
   Keyboard,
   Mic,
   ShieldAlert,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { AwazOrb } from '@/components/orb/AwazOrb';
 import { getDictionary } from '@/i18n';
 import { useAwazStore } from '@/store/useAwazStore';
 import { formatPakistanTime } from '@/lib/hazard';
+import { usePWAInstall } from '@/hooks/usePWAInstall';
 
 export default function LandingPage() {
   const router = useRouter();
@@ -31,9 +31,15 @@ export default function LandingPage() {
   const setTextMode = useAwazStore((s) => s.setTextMode);
   const complaints = useAwazStore((s) => s.complaints);
   const loadComplaints = useAwazStore((s) => s.loadComplaints);
-  const pwaHintDismissed = useAwazStore((s) => s.pwaHintDismissed);
-  const dismissPwaHint = useAwazStore((s) => s.dismissPwaHint);
+  const isOffline = useAwazStore((s) => s.isOffline);
   const addToast = useAwazStore((s) => s.addToast);
+  const {
+    isStandalone,
+    isIos,
+    dismissed: pwaDismissed,
+    promptInstall,
+    dismiss: dismissPwaHint,
+  } = usePWAInstall();
 
   const authInitialized = useAwazStore((s) => s.authInitialized);
   const useMocks = useAwazStore((s) => s.useMocks);
@@ -62,6 +68,10 @@ export default function LandingPage() {
   }, []);
 
   const handleStartVoice = () => {
+    if (isOffline) {
+      addToast({ type: 'warning', title: t.system.offlineBanner });
+      return;
+    }
     setTextMode(false);
     if (!user) {
       router.push('/signin?next=voice');
@@ -75,6 +85,10 @@ export default function LandingPage() {
   };
 
   const handleTypeInstead = () => {
+    if (isOffline) {
+      addToast({ type: 'warning', title: t.system.offlineBanner });
+      return;
+    }
     setTextMode(true);
     if (!user) {
       router.push('/signin?next=text');
@@ -95,18 +109,6 @@ export default function LandingPage() {
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
         {/* Left Column: Copy, Language, Emergency Note, Primary CTA */}
         <div className="lg:col-span-7 flex flex-col gap-6 order-2 lg:order-1 min-w-0">
-          {/* Status + Independence Tag */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface border border-white/[0.08] text-xs font-medium text-white">
-              <span className="w-2 h-2 rounded-full bg-primary" />
-              <span>{t.landing.aiOnline}</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-surface border border-white/[0.08] text-xs text-secondary-text">
-              <Sparkles className="w-3.5 h-3.5 text-lavender" />
-              <span>{t.independentNotice}</span>
-            </span>
-          </div>
-
           <div className="flex flex-col gap-3">
             <p className="text-xs sm:text-sm font-medium uppercase tracking-[0.16em] text-primary">
               {t.tagline}
@@ -156,9 +158,10 @@ export default function LandingPage() {
             {/* Tall Lime Hero Card: Start Voice Complaint */}
             <motion.button
               type="button"
+              disabled={isOffline}
               onClick={handleStartVoice}
-              whileTap={{ scale: 0.97 }}
-              className="sm:col-span-6 relative overflow-hidden rounded-[24px] bg-primary hover:bg-primary-bright text-on-primary p-6 flex flex-col justify-between min-h-[196px] text-start transition-shadow hover:shadow-[0_0_36px_rgba(199,255,50,0.38)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary"
+              whileTap={isOffline ? undefined : { scale: 0.97 }}
+              className="sm:col-span-6 relative overflow-hidden rounded-[24px] bg-primary hover:bg-primary-bright text-on-primary p-6 flex flex-col justify-between min-h-[196px] text-start transition-shadow hover:shadow-[0_0_36px_rgba(199,255,50,0.38)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary"
             >
               <div className="flex items-center justify-between w-full">
                 <span className="relative inline-flex items-center justify-center w-12 h-12 rounded-full border border-on-primary/25 bg-on-primary/5">
@@ -172,7 +175,7 @@ export default function LandingPage() {
                   {t.landing.startVoice}
                 </span>
                 <span className="text-sm text-on-primary/80">
-                  {t.tagline}
+                  {t.voice.subtitle}
                 </span>
               </div>
             </motion.button>
@@ -181,9 +184,10 @@ export default function LandingPage() {
             <div className="sm:col-span-6 grid grid-rows-2 gap-4">
               <motion.button
                 type="button"
+                disabled={isOffline}
                 onClick={handleTypeInstead}
-                whileTap={{ scale: 0.97 }}
-                className="rounded-[24px] bg-lavender hover:opacity-95 text-on-lavender p-5 flex flex-col justify-between text-start min-h-[92px] transition-transform hover:-translate-y-0.5 cursor-pointer"
+                whileTap={isOffline ? undefined : { scale: 0.97 }}
+                className="rounded-[24px] bg-lavender hover:opacity-95 text-on-lavender p-5 flex flex-col justify-between text-start min-h-[92px] transition-transform hover:-translate-y-0.5 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
               >
                 <div className="flex items-center justify-between w-full">
                   <span className="inline-flex items-center justify-center w-10 h-10 rounded-full border border-on-lavender/25">
@@ -232,9 +236,6 @@ export default function LandingPage() {
         <div className="lg:col-span-5 flex flex-col items-center gap-6 order-1 lg:order-2 min-w-0">
           <div className="relative flex flex-col items-center justify-center">
             <AwazOrb state="idle" level={0} size={orbSize} />
-            <span className="mt-2 px-3.5 py-1 rounded-full bg-surface border border-white/[0.08] text-xs font-medium text-secondary-text">
-              {t.orbStates.idle}
-            </span>
           </div>
 
           {recentPreview.length > 0 && (
@@ -313,29 +314,39 @@ export default function LandingPage() {
       </section>
 
       {/* PWA Install Hint Card */}
-      {!pwaHintDismissed && (
+      {!isStandalone && !pwaDismissed && (
         <section className="rounded-[24px] bg-surface border border-white/[0.08] p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
+          <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-11 h-11 rounded-full bg-lavender/15 border border-lavender/30 text-lavender flex items-center justify-center shrink-0">
               <Download className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h3 className="text-sm font-semibold text-white">{t.system.pwaTitle}</h3>
-              <p className="text-xs text-secondary-text mt-0.5">{t.system.pwaDesc}</p>
+              <p className="text-xs text-secondary-text mt-0.5">
+                {isIos ? t.system.pwaIosHint : t.system.pwaDesc}
+              </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                addToast({
-                  type: 'info',
-                  title: t.system.pwaTitle,
-                  description: 'Use your browser menu "Add to Home Screen" when deployed over HTTPS.',
-                });
-                dismissPwaHint();
+              onClick={async () => {
+                const outcome = await promptInstall();
+                if (outcome === 'ios') {
+                  addToast({
+                    type: 'info',
+                    title: t.system.pwaTitle,
+                    description: t.system.pwaIosHint,
+                  });
+                } else if (outcome === 'manual') {
+                  addToast({
+                    type: 'info',
+                    title: t.system.pwaTitle,
+                    description: t.system.pwaManualHint,
+                  });
+                }
               }}
-              className="min-h-[40px] px-4 py-2 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-xs font-medium text-white cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-xs font-medium text-white cursor-pointer"
             >
               {t.system.pwaInstallBtn}
             </button>
@@ -343,7 +354,7 @@ export default function LandingPage() {
               type="button"
               onClick={dismissPwaHint}
               aria-label={t.system.dismiss}
-              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-secondary-text hover:text-white cursor-pointer"
+              className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full hover:bg-white/10 flex items-center justify-center text-secondary-text hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

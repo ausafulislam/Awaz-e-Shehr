@@ -6,25 +6,14 @@ import { requireAuth } from '@/lib/server/auth';
 import { getServerDirectoryLabels } from '@/lib/server/directory';
 import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
 import { requireAllowedOrigin } from '@/lib/server/origin';
+import { ComplaintCategorySchema, ImpactSchema } from '@/lib/server/complaintSchemas';
 import { enforceUserAndIpRateLimit } from '@/lib/server/rateLimit';
 import { parseStrictBody } from '@/lib/server/validate';
 import type { ComplaintCategory, ImpactLevel } from '@/types/awaz';
 
-const CategoryEnum = z.enum([
-  'power_outage',
-  'voltage_problem',
-  'transformer_feeder',
-  'broken_wire',
-  'meter_complaint',
-  'billing_complaint',
-  'connection_inquiry',
-]);
-
-const ImpactEnum = z.enum(['single_home', 'multiple_homes', 'whole_street', 'unknown']);
-
 const ClassifySchema = z
   .object({
-    category: CategoryEnum,
+    category: ComplaintCategorySchema,
     confidence: z.number().min(0).max(1),
     rationale: z.string().max(400).optional(),
   })
@@ -32,10 +21,10 @@ const ClassifySchema = z
 
 const UpdateFieldsSchema = z
   .object({
-    category: CategoryEnum.optional(),
+    category: ComplaintCategorySchema.optional(),
     area: z.string().max(200).optional(),
     startedAt: z.string().max(160).optional(),
-    impact: ImpactEnum.optional(),
+    impact: ImpactSchema.optional(),
     consumerNumber: z.string().max(40).optional(),
     summary: z.string().max(1000).optional(),
   })
@@ -43,16 +32,16 @@ const UpdateFieldsSchema = z
 
 const LookupChannelSchema = z
   .object({
-    category: CategoryEnum.optional(),
+    category: ComplaintCategorySchema.optional(),
   })
   .strict();
 
 const ComposeReportSchema = z
   .object({
-    category: CategoryEnum,
+    category: ComplaintCategorySchema,
     area: z.string().min(1).max(200),
     startedAt: z.string().min(1).max(160),
-    impact: ImpactEnum,
+    impact: ImpactSchema,
     consumerNumber: z.string().max(40).optional(),
     summary: z.string().min(1).max(1000),
     language: z.enum(['en', 'ur']).optional(),

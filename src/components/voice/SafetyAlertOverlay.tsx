@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Ban, HandMetal, PhoneCall, ShieldAlert, Users, Zap } from 'lucide-react';
 import { getDictionary } from '@/i18n';
+import { closeActiveLiveSession } from '@/lib/live/activeSessionRef';
 import { useAwazStore } from '@/store/useAwazStore';
 
 export function SafetyAlertOverlay() {
@@ -13,6 +14,7 @@ export function SafetyAlertOverlay() {
   const hazardOverlayOpen = useAwazStore((s) => s.hazardOverlayOpen);
   const setHazardOverlayOpen = useAwazStore((s) => s.setHazardOverlayOpen);
   const updateFields = useAwazStore((s) => s.updateFields);
+  const setSessionActive = useAwazStore((s) => s.setSessionActive);
   const reduceMotion = useAwazStore((s) => s.reduceMotion);
 
   const t = getDictionary(language);
@@ -20,14 +22,9 @@ export function SafetyAlertOverlay() {
 
   useEffect(() => {
     if (!hazardOverlayOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setHazardOverlayOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [hazardOverlayOpen, setHazardOverlayOpen]);
+    closeActiveLiveSession();
+    setSessionActive(false);
+  }, [hazardOverlayOpen, setSessionActive]);
 
   const ruleIcons = [Ban, Users, Zap, PhoneCall];
 
