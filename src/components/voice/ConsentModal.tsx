@@ -1,74 +1,37 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, CheckCircle2, Mic, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Mic, ShieldCheck } from 'lucide-react';
 import { getDictionary } from '@/i18n';
-import {
-  getFirebaseConfigErrorMessage,
-  isFirebaseBrowserConfigured,
-  isUseMocksEnabled,
-} from '@/lib/firebaseClient';
-import { apiFetch } from '@/services/apiClient';
+import { proceedAfterConsent } from '@/lib/startIntakeFlow';
 import { useAwazStore } from '@/store/useAwazStore';
 import { ModalShell } from '@/components/ui/ModalShell';
 
 export function ConsentModal() {
   const router = useRouter();
   const language = useAwazStore((s) => s.language);
-  const user = useAwazStore((s) => s.user);
   const consentModalOpen = useAwazStore((s) => s.consentModalOpen);
   const setConsentModalOpen = useAwazStore((s) => s.setConsentModalOpen);
-  const setConsentAccepted = useAwazStore((s) => s.setConsentAccepted);
   const saveTranscriptOptIn = useAwazStore((s) => s.saveTranscriptOptIn);
   const setSaveTranscriptOptIn = useAwazStore((s) => s.setSaveTranscriptOptIn);
-  const setMicModalOpen = useAwazStore((s) => s.setMicModalOpen);
-  const textMode = useAwazStore((s) => s.textMode);
+  const recordConsentAcceptance = useAwazStore((s) => s.recordConsentAcceptance);
 
   const [saving, setSaving] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const agreeingRef = useRef(false);
   const t = getDictionary(language);
 
   const handleAgree = async () => {
-    setErrorMsg(null);
-    const mocksEnabled = isUseMocksEnabled();
-
-    if (!mocksEnabled) {
-      if (!isFirebaseBrowserConfigured()) {
-        setErrorMsg(getFirebaseConfigErrorMessage() || 'Firebase is not configured.');
-        return;
-      }
-      if (user) {
-        setSaving(true);
-        try {
-          await apiFetch('/api/consents', {
-            method: 'POST',
-            body: JSON.stringify({
-              type: 'voice_and_data_intake',
-              version: '2026-01',
-              saveTranscriptOptIn,
-            }),
-          });
-        } catch (err) {
-          setErrorMsg(
-            err instanceof Error
-              ? err.message
-              : 'Could not save your consent preference. Please retry.'
-          );
-          setSaving(false);
-          return;
-        } finally {
-          setSaving(false);
-        }
-      }
-    }
-
-    setConsentAccepted(true);
-    setConsentModalOpen(false);
-    if (textMode) {
-      router.push('/voice');
-    } else {
-      setMicModalOpen(true);
+    if (agreeingRef.current) return;
+    agreeingRef.current = true;
+    setSaving(true);
+    try {
+      await recordConsentAcceptance(saveTranscriptOptIn);
+      setConsentModalOpen(false);
+      await proceedAfterConsent(router);
+    } finally {
+      agreeingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -125,16 +88,6 @@ export function ConsentModal() {
             </span>
           </div>
         </label>
-
-        {errorMsg && (
-          <div
-            role="alert"
-            className="rounded-2xl bg-emergency/10 border border-emergency/40 p-3 flex items-center gap-2.5 text-xs text-white"
-          >
-            <AlertCircle className="w-4 h-4 text-emergency shrink-0" />
-            <span>{errorMsg}</span>
-          </div>
-        )}
 
         <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-3 pt-2">
           <button

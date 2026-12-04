@@ -286,14 +286,10 @@ export function ComplaintDetailsPanel({
           onCloseMobileSheet();
           router.push('/review');
         }}
-        className={`min-h-[48px] w-full px-5 py-3 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all active:scale-[0.97] cursor-pointer ${
-          readyCount >= 2
-            ? 'bg-primary hover:bg-primary-bright text-on-primary shadow-[0_0_24px_rgba(199,255,50,0.3)]'
-            : 'bg-surface-2 hover:bg-white/10 text-white border border-white/10'
-        }`}
+        className="min-h-[42px] w-full px-4 py-2 rounded-full bg-surface-2/60 hover:bg-white/10 text-secondary-text hover:text-white border border-white/[0.08] text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
       >
-        <span>{t.voice.proceedReview}</span>
-        <ArrowRight className="w-4 h-4" />
+        <span>{language === 'ur' ? 'خود جائزہ لیں' : 'Review manually'}</span>
+        <ArrowRight className="w-3.5 h-3.5" />
       </button>
     </div>
   );

@@ -1,9 +1,15 @@
+import {
+  isAffirmative,
+  isNegative,
+  parseChannelPreferenceFromText,
+} from '@/lib/confirmation';
 import { checkHazardInText, detectUrduScript } from '@/lib/hazard';
 import type {
   ComplaintCategory,
   ComplaintFields,
   ComposedReport,
   ImpactLevel,
+  Language,
 } from '@/types/awaz';
 import type { AgentTurnResponse, IAgentService, ScenarioStep } from './interfaces';
 
@@ -117,8 +123,13 @@ function extractConsumerNumber(text: string): string | null {
 }
 
 export const mockAgentService: IAgentService = {
-  async processUserInput({ input, currentFields, language }): Promise<AgentTurnResponse> {
-    await new Promise((resolve) => setTimeout(resolve, 650));
+  async processUserInput({
+    input,
+    currentFields,
+    language,
+    pendingConfirmation,
+  }): Promise<AgentTurnResponse> {
+    await new Promise((resolve) => setTimeout(resolve, 450));
 
     // Deterministic code-level hazard check runs first.
     const hazardCheck = checkHazardInText(input);
@@ -135,13 +146,62 @@ export const mockAgentService: IAgentService = {
         },
         hazardTriggered: true,
         hazardReason: hazardCheck.matchedTerm ?? 'electrical hazard',
-        readyForReview: false,
       };
     }
 
     const updatedFields: Partial<ComplaintFields> = {};
     const trimmed = input.trim();
     const isUrdu = language === 'ur' || detectUrduScript(trimmed);
+
+    // Handle active confirmation state first
+    if (pendingConfirmation) {
+      const requestedChannels = parseChannelPreferenceFromText(trimmed);
+      if (isNegative(trimmed)) {
+        return {
+          replyText: isUrdu
+            ? 'ٹھیک ہے، ابھی نہیں بھیجا جا رہا۔ بتائیں کیا تبدیل کرنا ہے یا منسوخ کریں۔'
+            : 'Okay, I will not send it yet. Tell me what you would like to change.',
+          replyIsUrdu: isUrdu,
+          updatedFields,
+          hazardTriggered: false,
+        };
+      }
+      if (requestedChannels && !isAffirmative(trimmed)) {
+        const channelLabel =
+          requestedChannels.length === 2
+            ? isUrdu
+              ? 'ای میل اور واٹس ایپ'
+              : 'Email and WhatsApp'
+            : requestedChannels[0] === 'ke_whatsapp'
+            ? isUrdu
+              ? 'واٹس ایپ'
+              : 'WhatsApp'
+            : isUrdu
+            ? 'ای میل'
+            : 'Email';
+        return {
+          replyText: isUrdu
+            ? `ٹھیک ہے، ${channelLabel} منتخب کر دیا ہے۔ کیا میں یہ شکایت آپ کی طرف سے بھیج دوں؟`
+            : `Updated to ${channelLabel}. Shall I send this complaint on your behalf?`,
+          replyIsUrdu: isUrdu,
+          updatedFields,
+          hazardTriggered: false,
+          confirmationRequest: { channelIds: requestedChannels },
+        };
+      }
+      if (isAffirmative(trimmed)) {
+        const channels = requestedChannels ?? pendingConfirmation.channelIds;
+        return {
+          replyText: isUrdu
+            ? 'جی ہاں، ابھی آپ کی شکایت بھیجی جا رہی ہے۔'
+            : 'Confirmed — submitting your complaint now.',
+          replyIsUrdu: isUrdu,
+          updatedFields,
+          hazardTriggered: false,
+          submitRequest: { channelIds: channels },
+        };
+      }
+    }
 
     if (!currentFields.category) {
       const classified = classifyFromText(trimmed);
@@ -154,8 +214,12 @@ export const mockAgentService: IAgentService = {
     if (!currentFields.area) {
       const area = extractArea(trimmed);
       if (area) updatedFields.area = area;
-      else if (currentFields.category && !currentFields.area && trimmed.length >= 3 && !/^(skip|no|nahi|نہیں)/i.test(trimmed)) {
-        // User answered the area question directly
+      else if (
+        currentFields.category &&
+        !currentFields.area &&
+        trimmed.length >= 3 &&
+        !/^(skip|no|nahi|نہیں)/i.test(trimmed)
+      ) {
         updatedFields.area = trimmed;
       }
     }
@@ -180,48 +244,6 @@ export const mockAgentService: IAgentService = {
 
     const merged: ComplaintFields = { ...currentFields, ...updatedFields };
 
-    // Handle explicit "yes / review / ready" confirmation
-    if (
-      merged.category &&
-      merged.area &&
-      merged.startedAt &&
-      merged.impact &&
-      /^(yes|haan|ji|ok|correct|theek|sahi|ہاں|جی|ٹھیک|درست)/i.test(trimmed)
-    ) {
-      return {
-        replyText: isUrdu
-          ? 'بہت اچھا۔ میں نے آپ کی شکایت کا خلاصہ تیار کر دیا ہے۔ براہ کرم جائزہ اسکرین پر منظوری دیں۔'
-          : 'Great, your structured complaint summary is ready. Moving to review and approval.',
-        replyIsUrdu: isUrdu,
-        updatedFields: {
-          ...updatedFields,
-          summary: `${CATEGORY_LABELS_EN[merged.category]} in ${merged.area} (${merged.startedAt}), affecting ${IMPACT_LABELS_EN[merged.impact].toLowerCase()}.`,
-        },
-        hazardTriggered: false,
-        readyForReview: true,
-      };
-    }
-
-    // Handle skip on consumer number
-    if (
-      merged.category &&
-      merged.area &&
-      merged.startedAt &&
-      merged.impact &&
-      /(skip|no|nahi|don't know|nahin|نہیں|معلوم نہیں|چھوڑیں)/i.test(trimmed)
-    ) {
-      const summary = `${CATEGORY_LABELS_EN[merged.category]} in ${merged.area} (${merged.startedAt}), affecting ${IMPACT_LABELS_EN[merged.impact].toLowerCase()}.`;
-      return {
-        replyText: isUrdu
-          ? `خلاصہ: ${merged.area} میں ${merged.startedAt} سے مسئلہ ہے اور ${IMPACT_LABELS_EN[merged.impact]} متاثر ہیں۔ کیا یہ تفصیلات درست ہیں؟`
-          : `Summary ready: ${summary} Consumer number not provided. Shall we review and send?`,
-        replyIsUrdu: isUrdu,
-        updatedFields: { ...updatedFields, summary },
-        hazardTriggered: false,
-        readyForReview: true,
-      };
-    }
-
     // Ask ONE missing question at a time
     if (!merged.category) {
       return {
@@ -231,7 +253,6 @@ export const mockAgentService: IAgentService = {
         replyIsUrdu: isUrdu,
         updatedFields,
         hazardTriggered: false,
-        readyForReview: false,
       };
     }
 
@@ -243,19 +264,15 @@ export const mockAgentService: IAgentService = {
         replyIsUrdu: isUrdu,
         updatedFields,
         hazardTriggered: false,
-        readyForReview: false,
       };
     }
 
     if (!merged.startedAt) {
       return {
-        replyText: isUrdu
-          ? 'یہ مسئلہ کب سے شروع ہوا ہے؟'
-          : 'When did this problem start?',
+        replyText: isUrdu ? 'یہ مسئلہ کب سے شروع ہوا ہے؟' : 'When did this problem start?',
         replyIsUrdu: isUrdu,
         updatedFields,
         hazardTriggered: false,
-        readyForReview: false,
       };
     }
 
@@ -267,36 +284,54 @@ export const mockAgentService: IAgentService = {
         replyIsUrdu: isUrdu,
         updatedFields,
         hazardTriggered: false,
-        readyForReview: false,
       };
     }
 
-    if (!merged.consumerNumber && !merged.summary) {
-      const summary = `${CATEGORY_LABELS_EN[merged.category]} in ${merged.area} (${merged.startedAt}), affecting ${IMPACT_LABELS_EN[merged.impact].toLowerCase()}.`;
+    const skipConsumer = /(skip|no|nahi|don't know|nahin|نہیں|معلوم نہیں|چھوڑیں)/i.test(trimmed);
+    const summary = `${CATEGORY_LABELS_EN[merged.category]} in ${merged.area} (${merged.startedAt}), affecting ${IMPACT_LABELS_EN[merged.impact].toLowerCase()}.`;
+
+    if (!merged.consumerNumber && !currentFields.summary && !skipConsumer) {
       return {
         replyText: isUrdu
           ? 'اگر آپ کے پاس کنزیومر نمبر موجود ہے تو بتا دیں، ورنہ آپ اسے چھوڑ سکتے ہیں۔'
-          : 'If you have your consumer number handy, please share it—or say skip to review your complaint.',
+          : 'If you have your consumer number handy, please share it—or say skip.',
         replyIsUrdu: isUrdu,
         updatedFields: { ...updatedFields, summary },
         hazardTriggered: false,
-        readyForReview: false,
       };
     }
 
-    const summary = `${CATEGORY_LABELS_EN[merged.category]} in ${merged.area} (${merged.startedAt}), affecting ${IMPACT_LABELS_EN[merged.impact].toLowerCase()}.`;
+    const preferredChannels = parseChannelPreferenceFromText(trimmed) ?? ['ke_email'];
+    const channelLabel =
+      preferredChannels.length === 2
+        ? isUrdu
+          ? 'ای میل اور واٹس ایپ'
+          : 'Email and WhatsApp'
+        : preferredChannels[0] === 'ke_whatsapp'
+        ? isUrdu
+          ? 'واٹس ایپ'
+          : 'WhatsApp'
+        : isUrdu
+        ? 'ای میل (جی میل)'
+        : 'Email (Gmail)';
+
     return {
       replyText: isUrdu
-        ? 'شکریہ۔ آپ کی تفصیلات مکمل ہیں۔ اب آپ جائزہ اسکرین پر جا کر بھیجنے کی منظوری دے سکتے ہیں۔'
-        : 'Thank you. All details are ready—you can now review and approve sending your complaint.',
+        ? `خلاصہ: ${merged.area} میں ${merged.startedAt} سے ${CATEGORY_LABELS_EN[merged.category]} کا مسئلہ ہے۔ ہم ${channelLabel} کے ذریعے بھیجیں گے۔ کیا میں یہ شکایت آپ کی طرف سے بھیج دوں؟`
+        : `Summary: ${summary} I will send it via ${channelLabel}. Shall I send this complaint on your behalf?`,
       replyIsUrdu: isUrdu,
       updatedFields: { ...updatedFields, summary },
       hazardTriggered: false,
-      readyForReview: true,
+      confirmationRequest: { channelIds: preferredChannels },
     };
   },
 
-  composeReport(fields: ComplaintFields): ComposedReport {
+  composeReport(
+    fields: ComplaintFields,
+    _language?: Language,
+    userDisplayName?: string
+  ): ComposedReport {
+    void _language;
     const categoryLabel = fields.category
       ? CATEGORY_LABELS_EN[fields.category]
       : 'Electricity issue (Not provided)';
@@ -307,12 +342,13 @@ export const mockAgentService: IAgentService = {
     const summary =
       fields.summary ||
       `${categoryLabel} reported in ${area} starting ${started}.`;
+    const signOffName = userDisplayName?.trim() || 'Resident';
 
     const emailSubject = `Electricity Complaint: ${categoryLabel} — ${area}`;
     const emailBody = [
       'Dear Team,',
       '',
-      'Please find the electricity complaint details prepared via Awaz-e-Shehr:',
+      'Please find the electricity complaint details below:',
       '',
       `- Category: ${categoryLabel}`,
       `- Area / Location: ${area}`,
@@ -323,7 +359,10 @@ export const mockAgentService: IAgentService = {
       '',
       `Summary: ${summary}`,
       '',
-      'Prepared by the user via Awaz-e-Shehr (independent assistant).',
+      'Regards,',
+      signOffName,
+      '',
+      'Prepared via Awaz-e-Shehr (independent assistant).',
     ].join('\n');
 
     const whatsappText = [
@@ -333,6 +372,8 @@ export const mockAgentService: IAgentService = {
       `Impact: ${impact}`,
       `Consumer No: ${consumer}`,
       `Summary: ${summary}`,
+      '',
+      `Regards, ${signOffName}`,
     ].join('\n');
 
     return {
@@ -434,12 +475,12 @@ export const mockAgentService: IAgentService = {
         delayMs: 1100,
         orbState: 'speaking',
         speaker: 'agent',
-        text: 'Summary tayyar hai: Gulshan-e-Iqbal Block 13-D mein kal raat 11:30 se poori gali ki bijli band hai. Ab aap review screen par verify karke bhej sakte hain.',
+        text: 'Summary: Gulshan-e-Iqbal Block 13-D mein kal raat 11:30 se poori gali ki bijli band hai. Main Email ke zariye bhejne ke liye tayyar hoon. Kya main yeh complaint aap ki taraf se bhej doon?',
+        requestConfirmation: { channelIds: ['ke_email'] },
       },
       {
-        delayMs: 2200,
+        delayMs: 1200,
         orbState: 'idle',
-        navigateToReview: true,
       },
     ];
   },

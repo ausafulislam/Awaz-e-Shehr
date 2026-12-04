@@ -92,9 +92,11 @@ export interface IWhatsappService {
     approvalToken?: string;
     complaintId?: string;
     complaintPayload?: ServerComplaintPayload;
+    deferStatus?: boolean;
   }): Promise<{
     url: string;
     status: ComplaintStatusLabel;
+    deferred?: boolean;
     complaint?: ComplaintRecord;
   }>;
 }
@@ -110,7 +112,10 @@ export interface IComplaintsService {
   ): Promise<ComplaintRecord>;
   updateComplaint(
     id: string,
-    patch: Partial<Pick<ComplaintRecord, 'userReference' | 'status' | 'statuses'>>
+    patch: Partial<Pick<ComplaintRecord, 'userReference' | 'status' | 'statuses'>> & {
+      markWhatsappOpened?: boolean;
+      markUserSent?: boolean;
+    }
   ): Promise<ComplaintRecord | null>;
   deleteComplaint(id: string): Promise<void>;
   deleteAllForUser(uid: string): Promise<void>;
@@ -122,7 +127,13 @@ export interface AgentTurnResponse {
   updatedFields: Partial<ComplaintFields>;
   hazardTriggered: boolean;
   hazardReason?: string;
-  readyForReview: boolean;
+  readyForReview?: boolean;
+  confirmationRequest?: {
+    channelIds: ('ke_email' | 'ke_whatsapp')[];
+  };
+  submitRequest?: {
+    channelIds: ('ke_email' | 'ke_whatsapp')[];
+  };
   suggestedChannel?: ChannelChoice;
 }
 
@@ -135,6 +146,9 @@ export interface ScenarioStep {
   interim?: boolean;
   fieldUpdates?: Partial<ComplaintFields>;
   triggerHazard?: boolean;
+  requestConfirmation?: {
+    channelIds: ('ke_email' | 'ke_whatsapp')[];
+  };
   navigateToReview?: boolean;
 }
 
@@ -143,9 +157,19 @@ export interface IAgentService {
     input: string;
     currentFields: ComplaintFields;
     language: Language;
+    pendingConfirmation?: {
+      channelIds: ('ke_email' | 'ke_whatsapp')[];
+      confirmed: boolean;
+      readbackCompleted: boolean;
+    } | null;
+    userDisplayName?: string;
   }): Promise<AgentTurnResponse>;
 
-  composeReport(fields: ComplaintFields, language?: Language): ComposedReport;
+  composeReport(
+    fields: ComplaintFields,
+    language?: Language,
+    userDisplayName?: string
+  ): ComposedReport;
   getScenarioA(): ScenarioStep[];
   getScenarioB(): ScenarioStep[];
 }

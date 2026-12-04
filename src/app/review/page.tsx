@@ -59,7 +59,6 @@ export default function ReviewApprovePage() {
   const language = useAwazStore((s) => s.language);
   const user = useAwazStore((s) => s.user);
   const authInitialized = useAwazStore((s) => s.authInitialized);
-  const gmailAccessToken = useAwazStore((s) => s.gmailAccessToken);
   const useMocks = useAwazStore((s) => s.useMocks);
   const firebaseConfigError = useAwazStore((s) => s.firebaseConfigError);
   const connectGmail = useAwazStore((s) => s.connectGmail);
@@ -108,12 +107,14 @@ export default function ReviewApprovePage() {
   const [submitting, setSubmitting] = useState(false);
   const [gmailConnecting, setGmailConnecting] = useState(false);
   const [actionError, setActionError] = useState<{
+    title?: string;
     message: string;
     showGmailConnect?: boolean;
     showRedirectConnect?: boolean;
   } | null>(null);
 
   const submittingRef = useRef(false);
+  const pendingActionRef = useRef<'send' | 'draft' | null>(null);
 
   const emailSubject = editedSubject ?? composed.emailSubject;
   const emailBody = editedBody ?? composed.emailBody;
@@ -139,8 +140,6 @@ export default function ReviewApprovePage() {
       : `${emailLabel} & ${whatsappLabel}`;
 
   const needsEmail = channelChoice === 'email' || channelChoice === 'both';
-  const needsLiveGmailAuth =
-    needsEmail && !useMocks && (!user?.gmailConnected || !gmailAccessToken);
 
   const buildServerPayload = (overrideChoice?: ChannelChoice) => {
     const choice = overrideChoice ?? channelChoice;
@@ -177,32 +176,6 @@ export default function ReviewApprovePage() {
           }
         : {}),
     };
-  };
-
-  const handleConnectGmail = async (useRedirect = false) => {
-    setGmailConnecting(true);
-    setActionError(null);
-    try {
-      const ok = await connectGmail({ useRedirect });
-      if (ok) {
-        addToast({ type: 'success', title: 'Gmail compose permission connected' });
-      }
-    } catch (err) {
-      if (err instanceof AuthFlowError) {
-        setActionError({
-          message: err.message,
-          showGmailConnect: true,
-          showRedirectConnect: err.code === 'POPUP_BLOCKED',
-        });
-      } else {
-        setActionError({
-          message: 'Could not connect Gmail permission. You can retry or switch to WhatsApp.',
-          showGmailConnect: true,
-        });
-      }
-    } finally {
-      setGmailConnecting(false);
-    }
   };
 
   const validateBeforeSubmit = (): boolean => {
@@ -256,32 +229,18 @@ export default function ReviewApprovePage() {
         return;
       }
 
-      if (needsEmail && !useMocks && (!user?.gmailConnected || !gmailAccessToken)) {
-        // Request incremental Gmail scope first when saving draft into Gmail
-        try {
-          const ok = await connectGmail();
-          if (!ok) {
-            setActionError({
-              message:
-                'Gmail permission is needed to save a draft in your Gmail. Connect Gmail or switch to WhatsApp / app draft.',
-              showGmailConnect: true,
-            });
-            return;
-          }
-        } catch (err) {
-          if (err instanceof AuthFlowError) {
-            if (err.code === 'REDIRECTING') return;
-            setActionError({
-              message: err.message,
-              showGmailConnect: true,
-              showRedirectConnect: err.code === 'POPUP_BLOCKED',
-            });
-          }
-          return;
-        }
+      if (needsEmail && !useMocks && (!user?.gmailConnected || !useAwazStore.getState().gmailAccessToken)) {
+        pendingActionRef.current = 'draft';
+        setActionError({
+          title: 'Gmail connection expired',
+          message:
+            'Your Gmail sending session expired or was not connected yet. Reconnect Gmail to save this draft in Gmail, or switch to WhatsApp.',
+          showGmailConnect: true,
+        });
+        return;
       }
 
-      if (needsEmail && (useMocks || user?.gmailConnected || useAwazStore.getState().gmailAccessToken)) {
+      if (needsEmail) {
         const draftRes = await gmailService.createDraft({
           channelId: 'ke_email',
           subject: emailSubject,
@@ -289,6 +248,7 @@ export default function ReviewApprovePage() {
           complaintPayload: payload,
         });
 
+        pendingActionRef.current = null;
         if (draftRes.complaint) {
           upsertComplaintResult(draftRes.complaint);
         } else {
@@ -303,6 +263,7 @@ export default function ReviewApprovePage() {
         return;
       }
 
+      pendingActionRef.current = null;
       await saveNewComplaint({
         ...payload,
         status: 'Draft created',
@@ -312,12 +273,15 @@ export default function ReviewApprovePage() {
       router.push('/result');
     } catch (err) {
       if (err instanceof ApiClientError && err.code === 'GMAIL_REAUTH_REQUIRED') {
+        pendingActionRef.current = 'draft';
         await disconnectGmail();
         setActionError({
+          title: 'Gmail connection expired',
           message: err.message,
           showGmailConnect: true,
         });
       } else {
+        pendingActionRef.current = null;
         setActionError({
           message:
             err instanceof Error
@@ -354,36 +318,16 @@ export default function ReviewApprovePage() {
         return;
       }
 
-      // Step 1: Ensure incremental Gmail scope is granted if Email is selected
       if (needsEmail && !useMocks && !useAwazStore.getState().gmailAccessToken) {
-        try {
-          const ok = await connectGmail();
-          if (!ok) {
-            setConfirmModalOpen(false);
-            setActionError({
-              message:
-                'Gmail compose permission is required to send from your Gmail. You can retry or switch to WhatsApp.',
-              showGmailConnect: true,
-            });
-            return;
-          }
-        } catch (err) {
-          setConfirmModalOpen(false);
-          if (err instanceof AuthFlowError) {
-            if (err.code === 'REDIRECTING') return;
-            setActionError({
-              message: err.message,
-              showGmailConnect: true,
-              showRedirectConnect: err.code === 'POPUP_BLOCKED',
-            });
-          } else {
-            setActionError({
-              message: 'Could not obtain Gmail permission. You can retry or switch to WhatsApp.',
-              showGmailConnect: true,
-            });
-          }
-          return;
-        }
+        setConfirmModalOpen(false);
+        pendingActionRef.current = 'send';
+        setActionError({
+          title: 'Gmail connection expired',
+          message:
+            'Your Gmail sending session expired or was not connected yet. Reconnect Gmail to continue sending, or switch to WhatsApp.',
+          showGmailConnect: true,
+        });
+        return;
       }
 
       const statuses: ComplaintStatusLabel[] = ['Draft created'];
@@ -391,7 +335,7 @@ export default function ReviewApprovePage() {
       let serverComplaint: ComplaintRecord | undefined;
       let generatedWaUrl: string | undefined;
 
-      // Step 2: Issue server approval + send Gmail if Email or Both
+      // Step 1: Issue server approval + send Gmail if Email or Both
       if (channelChoice === 'email' || channelChoice === 'both') {
         const emailApproval = await gmailService.issueApproval({
           channelId: 'ke_email',
@@ -415,7 +359,7 @@ export default function ReviewApprovePage() {
         notifyActiveLiveSessionOutcome('Email sent from your Gmail');
       }
 
-      // Step 3: Issue server approval + get WhatsApp link if WhatsApp or Both
+      // Step 2: Issue server approval + get WhatsApp link if WhatsApp or Both
       if (channelChoice === 'whatsapp' || channelChoice === 'both') {
         const waApproval = await gmailService.issueApproval({
           channelId: 'ke_whatsapp',
@@ -460,17 +404,21 @@ export default function ReviewApprovePage() {
         }
       }
 
+      pendingActionRef.current = null;
       setConfirmModalOpen(false);
       router.push('/result');
     } catch (err) {
       setConfirmModalOpen(false);
       if (err instanceof ApiClientError && err.code === 'GMAIL_REAUTH_REQUIRED') {
+        pendingActionRef.current = 'send';
         await disconnectGmail();
         setActionError({
+          title: 'Gmail connection expired',
           message: err.message,
           showGmailConnect: true,
         });
       } else {
+        pendingActionRef.current = null;
         const message =
           err instanceof Error
             ? err.message
@@ -485,6 +433,45 @@ export default function ReviewApprovePage() {
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
+    }
+  };
+
+  const handleReconnectGmail = async (useRedirect = false) => {
+    setGmailConnecting(true);
+    setActionError(null);
+    try {
+      const ok = await connectGmail({ useRedirect });
+      if (ok) {
+        addToast({ type: 'success', title: 'Gmail reconnected' });
+        const pending = pendingActionRef.current;
+        pendingActionRef.current = null;
+        setGmailConnecting(false);
+        if (pending === 'send') {
+          await handleApprovedSend();
+          return;
+        }
+        if (pending === 'draft') {
+          await handleSaveDraftOnly();
+          return;
+        }
+      }
+    } catch (err) {
+      if (err instanceof AuthFlowError) {
+        setActionError({
+          title: 'Gmail connection expired',
+          message: err.message,
+          showGmailConnect: true,
+          showRedirectConnect: err.code === 'POPUP_BLOCKED',
+        });
+      } else {
+        setActionError({
+          title: 'Gmail connection expired',
+          message: 'Could not reconnect Gmail. You can retry or switch to WhatsApp.',
+          showGmailConnect: true,
+        });
+      }
+    } finally {
+      setGmailConnecting(false);
     }
   };
 
@@ -596,7 +583,7 @@ export default function ReviewApprovePage() {
         </div>
       )}
 
-      {/* Inline Error Alert (e.g., Gmail scope declined/expired or API failure) */}
+      {/* Inline Error / Gmail Expired Card */}
       {actionError && (
         <div
           role="alert"
@@ -604,24 +591,29 @@ export default function ReviewApprovePage() {
         >
           <div className="flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-emergency shrink-0 mt-0.5" />
-            <p className="text-sm text-white leading-relaxed">{actionError.message}</p>
+            <div className="min-w-0">
+              {actionError.title && (
+                <p className="text-sm font-semibold text-white mb-0.5">{actionError.title}</p>
+              )}
+              <p className="text-sm text-white/90 leading-relaxed">{actionError.message}</p>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             {actionError.showGmailConnect && (
               <button
                 type="button"
                 disabled={gmailConnecting}
-                onClick={() => handleConnectGmail(false)}
+                onClick={() => handleReconnectGmail(false)}
                 className="min-h-[44px] px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-60"
               >
-                {gmailConnecting ? t.orbStates.connecting : 'Connect Gmail'}
+                {gmailConnecting ? t.orbStates.connecting : 'Reconnect Gmail'}
               </button>
             )}
             {actionError.showRedirectConnect && (
               <button
                 type="button"
                 disabled={gmailConnecting}
-                onClick={() => handleConnectGmail(true)}
+                onClick={() => handleReconnectGmail(true)}
                 className="min-h-[44px] px-4 py-2 rounded-full bg-surface-2 border border-white/15 text-white text-xs font-medium cursor-pointer"
               >
                 Continue via Redirect
@@ -630,6 +622,7 @@ export default function ReviewApprovePage() {
             <button
               type="button"
               onClick={() => {
+                pendingActionRef.current = null;
                 setChannelChoice('whatsapp');
                 setPreviewTab('whatsapp');
                 setActionError(null);
@@ -846,28 +839,6 @@ export default function ReviewApprovePage() {
             })}
           </div>
         </div>
-
-        {/* Incremental Gmail Scope Notice when Email is selected and token not yet granted */}
-        {needsLiveGmailAuth && (
-          <div className="rounded-2xl bg-surface-2 border border-lavender/35 p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs sm:text-sm font-medium text-white">
-                Gmail permission required only when you choose Email
-              </p>
-              <p className="text-xs text-secondary-text mt-0.5">
-                {t.signin.plainExplanation}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={gmailConnecting}
-              onClick={() => handleConnectGmail(false)}
-              className="min-h-[44px] px-4 py-2 rounded-full bg-lavender text-on-lavender text-xs font-semibold cursor-pointer disabled:opacity-60 shrink-0"
-            >
-              {gmailConnecting ? t.orbStates.connecting : 'Grant Gmail Compose Access'}
-            </button>
-          </div>
-        )}
 
         {/* Message Preview Tabs */}
         <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] pb-3">

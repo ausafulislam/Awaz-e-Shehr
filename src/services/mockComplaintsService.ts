@@ -99,9 +99,27 @@ export const mockComplaintsService: IComplaintsService = {
     let updated: ComplaintRecord | null = null;
     memoryRecords = memoryRecords.map((item) => {
       if (item.id !== id) return item;
+      const nextStatuses = [...item.statuses];
+      let nextStatus = patch.status ?? item.status;
+
+      if (patch.markWhatsappOpened || patch.status === 'WhatsApp opened') {
+        if (!nextStatuses.includes('WhatsApp opened')) {
+          nextStatuses.push('WhatsApp opened');
+        }
+        nextStatus = 'WhatsApp opened';
+      }
+      if (patch.markUserSent || patch.status === 'User says sent') {
+        if (!nextStatuses.includes('User says sent')) {
+          nextStatuses.push('User says sent');
+        }
+        nextStatus = 'User says sent';
+      }
+
       updated = {
         ...item,
         ...patch,
+        status: nextStatus,
+        statuses: patch.statuses ?? nextStatuses,
         updatedAt: new Date().toISOString(),
       };
       return updated;

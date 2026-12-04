@@ -297,7 +297,7 @@ export const en: TranslationDictionary = {
     subtitle: 'One quick sign-in so you can send approved complaints from your Gmail and keep a record.',
     continueGoogle: 'Continue with Google',
     plainExplanation:
-      'Allows us to prepare drafts and send emails that you approve. We never read your inbox.',
+      'We use Gmail only to send your complaint. We never read your inbox.',
     weDoTitle: 'What we do',
     weDoList: [
       'Identify your account to save your own complaint records',

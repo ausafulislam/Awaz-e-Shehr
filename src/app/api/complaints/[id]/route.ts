@@ -11,8 +11,8 @@ import { ImpactSchema } from '@/lib/server/complaintSchemas';
 import { enforceUserAndIpRateLimit } from '@/lib/server/rateLimit';
 import { parseStrictBody } from '@/lib/server/validate';
 
-// Client may only transition via PATCH to 'User says sent' (after WhatsApp opened)
-// or 'Reference number added' (when supplying a userReference).
+// Client may only transition via PATCH to 'WhatsApp opened' (once browser opened link),
+// 'User says sent' (after WhatsApp opened), or 'Reference number added' (when supplying userReference).
 const PatchComplaintSchema = z
   .object({
     area: z.string().min(1).max(200).optional(),
@@ -20,6 +20,7 @@ const PatchComplaintSchema = z
     impact: ImpactSchema.optional(),
     summary: z.string().min(1).max(1000).optional(),
     userReference: z.string().min(1).max(80).optional(),
+    markWhatsappOpened: z.boolean().optional(),
     markUserSent: z.boolean().optional(),
   })
   .strict();
@@ -127,6 +128,31 @@ export async function PATCH(
       if (hazard.hazard) updates.hazardFlag = true;
     }
 
+    if (body.markWhatsappOpened) {
+      if (existing.hazardFlag || updates.hazardFlag === true) {
+        throw new ApiError(
+          400,
+          'HAZARD_DETECTED',
+          'Cannot mark WhatsApp opened while a safety hazard is flagged.'
+        );
+      }
+      const existingChannels = Array.isArray(existing.channelIds)
+        ? (existing.channelIds as string[])
+        : [];
+      if (!existingChannels.includes('ke_whatsapp')) {
+        throw new ApiError(
+          400,
+          'INVALID_TRANSITION',
+          'WhatsApp is not an active channel on this complaint.'
+        );
+      }
+      if (!nextStatuses.includes('WhatsApp opened')) {
+        nextStatuses.push('WhatsApp opened');
+      }
+      updates.status = 'WhatsApp opened';
+      updates.statuses = nextStatuses;
+    }
+
     if (body.markUserSent) {
       if (!nextStatuses.includes('WhatsApp opened')) {
         throw new ApiError(
@@ -153,6 +179,14 @@ export async function PATCH(
     }
 
     await docRef.update(updates);
+    if (body.markWhatsappOpened) {
+      await recordAuditEvent({
+        uid,
+        event: 'whatsapp_opened',
+        statusCode: 200,
+        channelId: 'ke_whatsapp',
+      });
+    }
     await recordAuditEvent({ uid, event: 'complaint_updated', statusCode: 200 });
     logServerEvent({ event: 'complaint_patch', uid, status: 200 });
 

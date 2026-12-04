@@ -16,7 +16,14 @@ export const realWhatsappService: IWhatsappService = {
     return `https://wa.me/?text=${encodeURIComponent(safe.text)}`;
   },
 
-  async openWhatsApp({ channelId, text, approvalToken, complaintId, complaintPayload }) {
+  async openWhatsApp({
+    channelId,
+    text,
+    approvalToken,
+    complaintId,
+    complaintPayload,
+    deferStatus,
+  }) {
     if (!isFirebaseBrowserConfigured()) {
       throw new ApiClientError(
         503,
@@ -32,6 +39,7 @@ export const realWhatsappService: IWhatsappService = {
     const res = await apiFetch<{
       url: string;
       status: ComplaintStatusLabel;
+      deferred?: boolean;
       complaint?: ComplaintRecord;
     }>('/api/whatsapp/link', {
       method: 'POST',
@@ -41,6 +49,7 @@ export const realWhatsappService: IWhatsappService = {
         approvalToken,
         ...(complaintId ? { complaintId } : {}),
         ...(complaintPayload ? { complaintPayload } : {}),
+        ...(deferStatus ? { deferStatus: true } : {}),
       }),
     });
     useAwazStore.getState().setLastWhatsappUrl(res.url);

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
+import { hasArabicScript, hasDevanagari } from '@/lib/script';
 import { useAwazStore } from '@/store/useAwazStore';
 import type { TranscriptMessage } from '@/types/awaz';
 
@@ -62,28 +63,31 @@ export function TranscriptStream({
       {messages.map((msg, idx) => {
         const isUser = msg.sender === 'user';
         const isLastAgent = !isUser && idx === messages.length - 1;
+        const safeText = hasDevanagari(msg.text) ? '...' : msg.text;
+        const isUrduMsg =
+          !hasDevanagari(msg.text) && (Boolean(msg.isUrdu) || hasArabicScript(safeText));
         return (
           <motion.div
             key={msg.id}
             initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
-            dir={msg.isUrdu ? 'rtl' : 'ltr'}
+            dir={isUrduMsg ? 'rtl' : 'ltr'}
             className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
           >
             <div
               className={`max-w-[88%] rounded-[20px] px-4 py-3 text-sm sm:text-base leading-relaxed ${
-                msg.isUrdu ? 'font-urdu text-right' : ''
+                isUrduMsg ? 'font-urdu text-right' : 'text-left'
               } ${
                 isUser
                   ? 'bg-primary text-on-primary font-medium'
                   : 'bg-surface border border-white/[0.08] text-white'
               } ${msg.isInterim ? 'opacity-70 italic' : ''}`}
             >
-              {isLastAgent && !msg.isInterim ? (
-                <StreamingText key={`${msg.id}-${msg.text}`} text={msg.text} active />
+              {isLastAgent && !msg.isInterim && safeText !== '...' ? (
+                <StreamingText key={`${msg.id}-${safeText}`} text={safeText} active />
               ) : (
-                msg.text
+                safeText
               )}
             </div>
           </motion.div>

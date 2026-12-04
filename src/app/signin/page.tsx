@@ -1,10 +1,11 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { AlertCircle, CheckCircle2, ExternalLink, ShieldAlert, XCircle } from 'lucide-react';
+import { AlertCircle, ExternalLink } from 'lucide-react';
 import { getDictionary } from '@/i18n';
+import { proceedAfterConsent } from '@/lib/startIntakeFlow';
 import { useAwazStore } from '@/store/useAwazStore';
 import { AuthFlowError, type AuthErrorCode } from '@/services/realAuthService';
 
@@ -19,11 +20,13 @@ function SignInContent() {
   const useMocks = useAwazStore((s) => s.useMocks);
   const firebaseConfigError = useAwazStore((s) => s.firebaseConfigError);
   const signInWithGoogle = useAwazStore((s) => s.signInWithGoogle);
+  const loadConsentStatus = useAwazStore((s) => s.loadConsentStatus);
   const setConsentModalOpen = useAwazStore((s) => s.setConsentModalOpen);
   const setTextMode = useAwazStore((s) => s.setTextMode);
   const addToast = useAwazStore((s) => s.addToast);
 
   const [loading, setLoading] = useState(false);
+  const navigatingRef = useRef(false);
   const [authError, setAuthError] = useState<{ code: AuthErrorCode; message: string } | null>(
     reason === 'expired'
       ? {
@@ -35,20 +38,37 @@ function SignInContent() {
 
   const t = getDictionary(language);
 
+  const routeAfterSignIn = useCallback(async () => {
+    if (navigatingRef.current) return;
+    navigatingRef.current = true;
+    try {
+      if (nextIntent === 'text' || nextIntent === 'voice') {
+        setTextMode(nextIntent === 'text');
+        const accepted = await loadConsentStatus();
+        if (!accepted) {
+          router.replace('/');
+          setConsentModalOpen(true);
+          return;
+        }
+        await proceedAfterConsent(router);
+        return;
+      }
+      if (nextIntent === 'diagnostics') {
+        router.replace('/diagnostics');
+        return;
+      }
+      router.replace('/');
+    } finally {
+      navigatingRef.current = false;
+    }
+  }, [loadConsentStatus, nextIntent, router, setConsentModalOpen, setTextMode]);
+
   useEffect(() => {
     if (!user) return;
-    if (nextIntent === 'text') {
-      setTextMode(true);
-      setConsentModalOpen(true);
-      router.replace('/');
-    } else if (nextIntent === 'voice') {
-      setTextMode(false);
-      setConsentModalOpen(true);
-      router.replace('/');
-    } else if (nextIntent === 'diagnostics') {
-      router.replace('/diagnostics');
+    if (nextIntent === 'text' || nextIntent === 'voice' || nextIntent === 'diagnostics') {
+      void routeAfterSignIn();
     }
-  }, [user, nextIntent, router, setConsentModalOpen, setTextMode]);
+  }, [user, nextIntent, routeAfterSignIn]);
 
   const handleGoogleSignIn = async (useRedirect = false) => {
     if (!useMocks && firebaseConfigError) {
@@ -64,19 +84,7 @@ function SignInContent() {
         title: `Signed in as ${profile.displayName}`,
         description: profile.email,
       });
-      if (nextIntent === 'text') {
-        setTextMode(true);
-        setConsentModalOpen(true);
-        router.push('/');
-      } else if (nextIntent === 'voice') {
-        setTextMode(false);
-        setConsentModalOpen(true);
-        router.push('/');
-      } else if (nextIntent === 'diagnostics') {
-        router.push('/diagnostics');
-      } else {
-        router.push('/');
-      }
+      await routeAfterSignIn();
       setLoading(false);
     } catch (err) {
       if (err instanceof AuthFlowError) {
@@ -94,22 +102,36 @@ function SignInContent() {
   const configBlocked = !useMocks && Boolean(firebaseConfigError);
 
   return (
-    <main className="w-[92%] max-w-4xl mx-auto py-10 sm:py-16 flex-1 flex flex-col items-center justify-center gap-8">
-      <div className="text-center flex flex-col items-center gap-3 max-w-2xl">
-        <h1 className="font-heading text-3xl sm:text-5xl font-light text-white">
+    <main className="w-[92%] max-w-md mx-auto py-10 sm:py-16 flex-1 flex flex-col items-center justify-center">
+      <div className="w-full rounded-[28px] bg-surface border border-white/[0.08] p-6 sm:p-8 flex flex-col items-center text-center gap-6 shadow-2xl">
+        {/* 1. Logo / App name */}
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-surface-2 border border-white/10 flex items-center justify-center shrink-0">
+            <svg className="w-5 h-5 text-primary" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M4 12H7L9.5 6L13 18L15.5 10L17.5 12H20"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+          <span className="font-heading text-lg font-semibold tracking-tight text-white">
+            {t.appName}
+          </span>
+        </div>
+
+        {/* 2. One short heading */}
+        <h1 className="font-heading text-2xl sm:text-3xl font-light text-white">
           {t.signin.title}
         </h1>
-        <p className="text-base sm:text-lg text-secondary-text">
-          {t.signin.subtitle}
-        </p>
-      </div>
 
-      {/* Main Auth Card */}
-      <div className="w-full max-w-xl rounded-[28px] bg-surface border border-white/[0.08] p-6 sm:p-8 flex flex-col gap-6 shadow-2xl">
+        {/* Real error alerts (shown only when an error actually happens) */}
         {configBlocked && firebaseConfigError && (
           <div
             role="alert"
-            className="rounded-2xl bg-emergency/15 border border-emergency p-4 flex items-start gap-3"
+            className="w-full text-start rounded-2xl bg-emergency/15 border border-emergency p-4 flex items-start gap-3"
           >
             <AlertCircle className="w-5 h-5 text-emergency shrink-0 mt-0.5" />
             <div className="text-sm text-white">
@@ -122,7 +144,7 @@ function SignInContent() {
         {authError && (
           <div
             role="alert"
-            className="rounded-2xl bg-page border border-emergency/60 p-4 flex flex-col gap-3"
+            className="w-full text-start rounded-2xl bg-page border border-emergency/60 p-4 flex flex-col gap-3"
           >
             <div className="flex items-start gap-3">
               <AlertCircle className="w-5 h-5 text-emergency shrink-0 mt-0.5" />
@@ -154,6 +176,7 @@ function SignInContent() {
           </div>
         )}
 
+        {/* 3. Continue with Google button */}
         <motion.button
           type="button"
           disabled={loading || configBlocked}
@@ -182,60 +205,10 @@ function SignInContent() {
           <span>{loading ? t.orbStates.connecting : t.signin.continueGoogle}</span>
         </motion.button>
 
-        <p className="text-sm text-secondary-text text-center leading-relaxed">
+        {/* 4. One short explanation line */}
+        <p className="text-sm text-secondary-text leading-relaxed">
           {t.signin.plainExplanation}
         </p>
-
-        {/* Checklist: What we do & What we never do */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-          <div className="rounded-2xl bg-surface-2 border border-white/[0.08] p-4 flex flex-col gap-2.5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-primary">
-              {t.signin.weDoTitle}
-            </h2>
-            <ul className="flex flex-col gap-2">
-              {t.signin.weDoList.map((item) => (
-                <li key={item} className="flex items-start gap-2 text-xs text-white/90">
-                  <CheckCircle2 className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="rounded-2xl bg-surface-2 border border-white/[0.08] p-4 flex flex-col gap-2.5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-emergency">
-              {t.signin.weDontTitle}
-            </h2>
-            <ul className="flex flex-col gap-2">
-              {t.signin.weDontList.map((item) => (
-                <li key={item} className="flex items-start gap-2 text-xs text-white/90">
-                  <XCircle className="w-4 h-4 text-emergency shrink-0 mt-0.5" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </div>
-
-      {/* Preview Error States + Safety Reminder */}
-      <div className="flex flex-wrap items-center justify-center gap-4">
-        <button
-          type="button"
-          onClick={() =>
-            setAuthError((v) =>
-              v ? null : { code: 'POPUP_BLOCKED', message: t.signin.cancelledError }
-            )
-          }
-          className="text-xs text-secondary-text hover:text-primary transition-colors cursor-pointer"
-        >
-          {t.signin.previewCancelled}
-        </button>
-        <span className="text-white/20">•</span>
-        <span className="inline-flex items-center gap-1.5 text-xs text-emergency">
-          <ShieldAlert className="w-3.5 h-3.5" />
-          <span>{t.emergencyNote}</span>
-        </span>
       </div>
     </main>
   );

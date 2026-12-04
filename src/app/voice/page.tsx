@@ -5,13 +5,21 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
+  AlertCircle,
   ArrowLeft,
+  CheckCircle2,
   ClipboardList,
+  Copy,
+  ExternalLink,
   Keyboard,
   Lock,
+  Mail,
+  MessageCircle,
   Mic,
   MicOff,
   PhoneOff,
+  RefreshCw,
+  RotateCcw,
   Send,
   SlidersHorizontal,
   ZapOff,
@@ -21,18 +29,31 @@ import { VoiceWaveform } from '@/components/voice/VoiceWaveform';
 import { TranscriptStream } from '@/components/voice/TranscriptStream';
 import { ComplaintDetailsPanel } from '@/components/complaint/ComplaintDetailsPanel';
 import { getDictionary } from '@/i18n';
-import { registerLiveSessionTeardown, useAwazStore } from '@/store/useAwazStore';
+import {
+  computeComplaintDraftHash,
+  registerLiveSessionTeardown,
+  useAwazStore,
+} from '@/store/useAwazStore';
 import { agentService } from '@/services';
 import { ApiClientError } from '@/services/apiClient';
+import { AuthFlowError } from '@/services/realAuthService';
 import { MicLevelSource, SimulatedSpeechSource } from '@/services/audioSources';
+import { channelIdsMatch } from '@/lib/confirmation';
 import { checkHazardInText, detectUrduScript } from '@/lib/hazard';
+import { hasDevanagari, needsScriptNormalization, normalizeTranscriptText } from '@/lib/script';
 import { isFirebaseBrowserConfigured } from '@/lib/firebaseClient';
 import { GeminiLiveVoiceSession } from '@/lib/live/geminiLiveClient';
 import {
   closeActiveLiveSession,
   getActiveLiveSession,
+  notifyActiveLiveSessionOutcome,
   setActiveLiveSession,
 } from '@/lib/live/activeSessionRef';
+import {
+  executeConfirmedSubmit,
+  openPendingWhatsappUrl,
+  type SubmitOutcomeForModel,
+} from '@/lib/voiceSubmit';
 import { runScenario, stopActiveScenario } from '@/services/scenarioRunner';
 
 function formatTimer(seconds: number): string {
@@ -70,8 +91,18 @@ export default function VoiceAssistantPage() {
   const tickSessionTimer = useAwazStore((s) => s.tickSessionTimer);
   const transcript = useAwazStore((s) => s.transcript);
   const addTranscriptMessage = useAwazStore((s) => s.addTranscriptMessage);
+  const updateTranscriptMessage = useAwazStore((s) => s.updateTranscriptMessage);
   const fields = useAwazStore((s) => s.fields);
   const updateFields = useAwazStore((s) => s.updateFields);
+  const clearFields = useAwazStore((s) => s.clearFields);
+  const clearTranscript = useAwazStore((s) => s.clearTranscript);
+  const pendingConfirmation = useAwazStore((s) => s.pendingConfirmation);
+  const setPendingConfirmation = useAwazStore((s) => s.setPendingConfirmation);
+  const updateConfirmationChannels = useAwazStore((s) => s.updateConfirmationChannels);
+  const voiceSubmissionResult = useAwazStore((s) => s.voiceSubmissionResult);
+  const setVoiceSubmissionResult = useAwazStore((s) => s.setVoiceSubmissionResult);
+  const connectGmail = useAwazStore((s) => s.connectGmail);
+  const updateComplaintRecord = useAwazStore((s) => s.updateComplaintRecord);
   const setHazardOverlayOpen = useAwazStore((s) => s.setHazardOverlayOpen);
   const serviceUnavailable = useAwazStore((s) => s.serviceUnavailable);
   const setServiceUnavailable = useAwazStore((s) => s.setServiceUnavailable);
@@ -82,6 +113,8 @@ export default function VoiceAssistantPage() {
 
   const [typedInput, setTypedInput] = useState('');
   const [sendingText, setSendingText] = useState(false);
+  const [submittingVoiceCard, setSubmittingVoiceCard] = useState(false);
+  const [reconnectingGmail, setReconnectingGmail] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [orbSize, setOrbSize] = useState(290);
   const [liveModeActive, setLiveModeActive] = useState(false);
@@ -440,6 +473,191 @@ export default function VoiceAssistantPage() {
     router.push('/');
   };
 
+  const buildTruthfulOutcomeReply = useCallback(
+    (outcome: SubmitOutcomeForModel): { text: string; isUrdu: boolean } => {
+      if (language === 'ur') {
+        if (outcome.email === 'sent' && outcome.whatsapp === 'opened') {
+          return {
+            text: 'آپ کی شکایت جی میل سے بھیج دی گئی ہے اور واٹس ایپ بھی کھول دیا گیا ہے۔',
+            isUrdu: true,
+          };
+        }
+        if (outcome.email === 'sent' && outcome.whatsapp === 'tap_required') {
+          return {
+            text: 'آپ کی ای میل جی میل سے بھیج دی گئی ہے۔ واٹس ایپ کھولنے کے لیے نیچے سبز بٹن دبائیں۔',
+            isUrdu: true,
+          };
+        }
+        if (outcome.email === 'sent') {
+          return { text: 'آپ کی شکایت آپ کے جی میل سے بھیج دی گئی ہے۔', isUrdu: true };
+        }
+        if (outcome.email === 'reconnect_needed') {
+          return {
+            text: 'جی میل کی اجازت کی مدت ختم ہو گئی ہے۔ براہ کرم نیچے Reconnect Gmail پر ٹیپ کریں۔',
+            isUrdu: true,
+          };
+        }
+        if (outcome.whatsapp === 'opened') {
+          return { text: 'شکایت کے ساتھ واٹس ایپ کھول دیا گیا ہے۔', isUrdu: true };
+        }
+        if (outcome.whatsapp === 'tap_required') {
+          return {
+            text: 'براؤزر نے واٹس ایپ خودکار کھولنے سے روک دیا۔ نیچے Open WhatsApp پر ٹیپ کریں۔',
+            isUrdu: true,
+          };
+        }
+        return {
+          text: outcome.error || 'شکایت بھیجنے میں مسئلہ پیش آیا۔ آپ نیچے سے دوبارہ کوشش یا کاپی کر سکتے ہیں۔',
+          isUrdu: true,
+        };
+      }
+
+      if (outcome.email === 'sent' && outcome.whatsapp === 'opened') {
+        return {
+          text: 'Your complaint email was sent from your Gmail and WhatsApp was opened.',
+          isUrdu: false,
+        };
+      }
+      if (outcome.email === 'sent' && outcome.whatsapp === 'tap_required') {
+        return {
+          text: 'Your complaint email was sent from your Gmail. Tap Open WhatsApp below to send on WhatsApp.',
+          isUrdu: false,
+        };
+      }
+      if (outcome.email === 'sent') {
+        return { text: 'Your complaint email was sent from your Gmail.', isUrdu: false };
+      }
+      if (outcome.email === 'reconnect_needed') {
+        return {
+          text: 'Your Gmail permission expired. Please tap Reconnect Gmail below to send.',
+          isUrdu: false,
+        };
+      }
+      if (outcome.whatsapp === 'opened') {
+        return { text: 'WhatsApp was opened with your complaint report ready.', isUrdu: false };
+      }
+      if (outcome.whatsapp === 'tap_required') {
+        return {
+          text: 'Your browser blocked opening WhatsApp automatically. Tap Open WhatsApp below.',
+          isUrdu: false,
+        };
+      }
+      return {
+        text: outcome.error || 'Could not send right now. You can retry or copy the report below.',
+        isUrdu: false,
+      };
+    },
+    [language]
+  );
+
+  const handleConfirmSendButton = async () => {
+    if (!pendingConfirmation || submittingVoiceCard) return;
+    setSubmittingVoiceCard(true);
+    try {
+      const outcome = await executeConfirmedSubmit({
+        channelIds: pendingConfirmation.channelIds,
+        triggerSource: 'button',
+      });
+      const reply = buildTruthfulOutcomeReply(outcome);
+      addTranscriptMessage({
+        sender: 'agent',
+        text: reply.text,
+        isUrdu: reply.isUrdu,
+      });
+      notifyActiveLiveSessionOutcome(reply.text);
+    } finally {
+      setSubmittingVoiceCard(false);
+    }
+  };
+
+  const handleReconnectGmailVoice = async () => {
+    if (reconnectingGmail) return;
+    setReconnectingGmail(true);
+    try {
+      const ok = await connectGmail();
+      if (ok) {
+        const latestPending = useAwazStore.getState().pendingConfirmation;
+        const latestRes = useAwazStore.getState().voiceSubmissionResult;
+        const channels = latestRes?.channelIds ?? latestPending?.channelIds ?? ['ke_email'];
+        const outcome = await executeConfirmedSubmit({
+          channelIds: channels,
+          triggerSource: 'button',
+          complaintIdHint: latestRes?.complaint?.id,
+        });
+        const reply = buildTruthfulOutcomeReply(outcome);
+        addTranscriptMessage({
+          sender: 'agent',
+          text: reply.text,
+          isUrdu: reply.isUrdu,
+        });
+        notifyActiveLiveSessionOutcome(reply.text);
+      }
+    } catch (err) {
+      if (err instanceof AuthFlowError && err.code === 'POPUP_BLOCKED') {
+        await connectGmail({ useRedirect: true });
+        return;
+      }
+      addToast({
+        type: 'error',
+        title: 'Gmail reconnect failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setReconnectingGmail(false);
+    }
+  };
+
+  const handleOpenWhatsappVoice = async () => {
+    const opened = await openPendingWhatsappUrl();
+    if (opened) {
+      notifyActiveLiveSessionOutcome('User tapped Open WhatsApp and WhatsApp opened.');
+    } else {
+      addToast({
+        type: 'warning',
+        title: t.result.openWhatsappAgain,
+        description: t.result.popupBlockedBanner,
+      });
+    }
+  };
+
+  const handleMarkWhatsappSentVoice = async () => {
+    const comp = voiceSubmissionResult?.complaint;
+    if (!comp) return;
+    await updateComplaintRecord(comp.id, { markUserSent: true, status: 'User says sent' });
+    const updated = useAwazStore.getState().complaints.find((c) => c.id === comp.id) ?? null;
+    if (voiceSubmissionResult) {
+      setVoiceSubmissionResult({
+        ...voiceSubmissionResult,
+        statuses: updated?.statuses ?? [...voiceSubmissionResult.statuses, 'User says sent'],
+        complaint: updated ?? voiceSubmissionResult.complaint,
+      });
+    }
+    addToast({ type: 'success', title: 'User says sent' });
+  };
+
+  const handleCopyVoiceReport = async () => {
+    if (!voiceSubmissionResult) return;
+    const textToCopy =
+      voiceSubmissionResult.channelIds.length === 1 &&
+      voiceSubmissionResult.channelIds[0] === 'ke_whatsapp'
+        ? voiceSubmissionResult.whatsappText
+        : `${voiceSubmissionResult.reportSubject}\n\n${voiceSubmissionResult.reportBody}`;
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      addToast({ type: 'success', title: t.result.copied });
+    } catch {
+      addToast({ type: 'error', title: t.system.unavailableTitle });
+    }
+  };
+
+  const handleNewVoiceComplaint = () => {
+    clearFields();
+    clearTranscript();
+    setPendingConfirmation(null);
+    setVoiceSubmissionResult(null);
+    setOrbState('idle');
+  };
+
   const handleSendText = async (e: React.FormEvent) => {
     e.preventDefault();
     if (guestBlocked) {
@@ -464,7 +682,17 @@ export default function VoiceAssistantPage() {
     const lastUserMsg = [...transcript].reverse().find((m) => m.sender === 'user')?.text ?? '';
     setTypedInput('');
     const isUrdu = detectUrduScript(text);
-    addTranscriptMessage({ sender: 'user', text, isUrdu });
+    const userDisplayText = hasDevanagari(text) ? '...' : text;
+    const userMsgId = addTranscriptMessage({
+      sender: 'user',
+      text: userDisplayText,
+      isUrdu,
+    });
+    if (hasDevanagari(text)) {
+      void normalizeTranscriptText(text, language).then((norm) => {
+        updateTranscriptMessage(userMsgId, { text: norm.text, isUrdu: norm.isUrdu });
+      });
+    }
 
     // Immediate code-level hazard detection (single-turn and split cross-turn phrases)
     const directHazard = checkHazardInText(text);
@@ -477,20 +705,49 @@ export default function VoiceAssistantPage() {
       return;
     }
 
-    // If a live Gemini WebSocket session is open, send typed turn in-session
+    // If a live Gemini WebSocket session is open, process deterministic confirmation & send in-session
     const activeLive = getActiveLiveSession();
     if (activeLive && liveModeActive) {
+      useAwazStore.getState().processConfirmationUtterance(text);
       activeLive.sendTextTurn(text);
       return;
     }
 
+    // Evaluate deterministic confirmation utterance before calling text turn endpoint
+    const prevPending = useAwazStore.getState().pendingConfirmation;
+    const confAction = useAwazStore.getState().processConfirmationUtterance(text);
+
     setSendingText(true);
     setOrbState('thinking');
     try {
+      if (confAction === 'confirmed' && prevPending) {
+        const latestConfirmed = useAwazStore.getState().pendingConfirmation;
+        const outcome = await executeConfirmedSubmit({
+          channelIds: latestConfirmed?.channelIds ?? prevPending.channelIds,
+          triggerSource: 'text_tool',
+        });
+        const reply = buildTruthfulOutcomeReply(outcome);
+        addTranscriptMessage({
+          sender: 'agent',
+          text: reply.text,
+          isUrdu: reply.isUrdu,
+        });
+        setOrbState(textMode ? 'idle' : 'listening');
+        return;
+      }
+
       const res = await agentService.processUserInput({
         input: text,
-        currentFields: fields,
+        currentFields: useAwazStore.getState().fields,
         language,
+        pendingConfirmation: useAwazStore.getState().pendingConfirmation
+          ? {
+              channelIds: useAwazStore.getState().pendingConfirmation!.channelIds,
+              confirmed: useAwazStore.getState().pendingConfirmation!.confirmed,
+              readbackCompleted: useAwazStore.getState().pendingConfirmation!.readbackCompleted,
+            }
+          : null,
+        userDisplayName: user?.displayName,
       });
 
       if (Object.keys(res.updatedFields).length > 0) {
@@ -502,21 +759,62 @@ export default function VoiceAssistantPage() {
         return;
       }
 
+      if (res.confirmationRequest) {
+        const latestFields = useAwazStore.getState().fields;
+        if (!latestFields.hazardDetected) {
+          setPendingConfirmation({
+            draftHash: computeComplaintDraftHash(latestFields),
+            channelIds: res.confirmationRequest.channelIds,
+            confirmed: false,
+            readbackCompleted: true,
+            status: 'awaiting',
+          });
+        }
+      }
+
+      if (res.submitRequest) {
+        const currentPending = useAwazStore.getState().pendingConfirmation;
+        if (
+          currentPending?.confirmed &&
+          currentPending.readbackCompleted &&
+          channelIdsMatch(res.submitRequest.channelIds, currentPending.channelIds)
+        ) {
+          const outcome = await executeConfirmedSubmit({
+            channelIds: res.submitRequest.channelIds,
+            triggerSource: 'text_tool',
+          });
+          const reply = buildTruthfulOutcomeReply(outcome);
+          addTranscriptMessage({
+            sender: 'agent',
+            text: reply.text,
+            isUrdu: reply.isUrdu,
+          });
+          setOrbState(textMode ? 'idle' : 'listening');
+          return;
+        }
+      }
+
       setOrbState('speaking');
-      addTranscriptMessage({
+      const replySafeText = hasDevanagari(res.replyText) ? '...' : res.replyText;
+      const agentMsgId = addTranscriptMessage({
         sender: 'agent',
-        text: res.replyText,
+        text: replySafeText,
         isUrdu: res.replyIsUrdu,
       });
+      if (needsScriptNormalization(res.replyText, language)) {
+        void normalizeTranscriptText(res.replyText, language).then((norm) => {
+          updateTranscriptMessage(agentMsgId, {
+            text: norm.text,
+            isUrdu: norm.isUrdu,
+          });
+        });
+      }
 
       setTimeout(() => {
         if (useAwazStore.getState().orbState === 'speaking') {
           useAwazStore.getState().setOrbState(textMode ? 'idle' : 'listening');
         }
-        if (res.readyForReview) {
-          router.push('/review');
-        }
-      }, 1800);
+      }, 1400);
     } catch (err) {
       setOrbState('error');
       addToast({
@@ -765,7 +1063,7 @@ export default function VoiceAssistantPage() {
             </span>
           </div>
 
-          {/* Transcript or Empty Prompt */}
+          {/* Transcript + In-Conversation Confirmation / Action Cards */}
           <div className="w-full max-w-2xl flex flex-col gap-3 min-w-0">
             {transcript.length === 0 ? (
               <div className="rounded-2xl bg-surface/70 border border-white/[0.08] p-4 text-center flex flex-col items-center gap-3">
@@ -777,9 +1075,8 @@ export default function VoiceAssistantPage() {
                       closeActiveLiveSession();
                       setLiveModeActive(false);
                       setScenarioPlaying(true);
-                      runScenario('A', (path) => {
+                      runScenario('A', () => {
                         setScenarioPlaying(false);
-                        router.push(path);
                       });
                     }}
                     className="min-h-[44px] px-4 py-2 rounded-full bg-primary/15 border border-primary/40 text-primary text-xs font-medium hover:bg-primary/25 transition-colors cursor-pointer"
@@ -792,9 +1089,8 @@ export default function VoiceAssistantPage() {
                       closeActiveLiveSession();
                       setLiveModeActive(false);
                       setScenarioPlaying(true);
-                      runScenario('B', (path) => {
+                      runScenario('B', () => {
                         setScenarioPlaying(false);
-                        router.push(path);
                       });
                     }}
                     className="min-h-[44px] px-4 py-2 rounded-full bg-emergency/15 border border-emergency/40 text-emergency text-xs font-medium hover:bg-emergency/25 transition-colors cursor-pointer"
@@ -805,6 +1101,260 @@ export default function VoiceAssistantPage() {
               </div>
             ) : (
               <TranscriptStream messages={transcript} chatMode={textMode} />
+            )}
+
+            {/* Confirmation Card when agent asks for final permission */}
+            {pendingConfirmation &&
+              (!voiceSubmissionResult ||
+                voiceSubmissionResult.draftHash !== pendingConfirmation.draftHash) &&
+              !fields.hazardDetected && (
+                <div
+                  role="region"
+                  aria-label="Confirm sending complaint"
+                  className="rounded-2xl bg-surface border border-primary/35 p-4 flex flex-col gap-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+                        {language === 'ur' ? 'بھیجنے کی تصدیق' : 'Confirm before sending'}
+                      </p>
+                      <p className="text-sm text-white mt-1">
+                        {fields.summary ||
+                          `${fields.category ?? 'Complaint'} — ${fields.area ?? ''}`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(
+                      [
+                        { id: 'email', label: t.review.channels.email, channels: ['ke_email'] },
+                        {
+                          id: 'whatsapp',
+                          label: t.review.channels.whatsapp,
+                          channels: ['ke_whatsapp'],
+                        },
+                        {
+                          id: 'both',
+                          label: t.review.channels.both,
+                          channels: ['ke_email', 'ke_whatsapp'],
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = channelIdsMatch(
+                        pendingConfirmation.channelIds,
+                        opt.channels
+                      );
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateConfirmationChannels([...opt.channels])}
+                          className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-primary text-on-primary border-primary'
+                              : 'bg-surface-2 text-secondary-text border-white/10 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPendingConfirmation(null)}
+                      className="min-h-[42px] px-4 py-2 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-xs font-medium text-white cursor-pointer"
+                    >
+                      {t.review.cancel}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submittingVoiceCard || isOffline}
+                      onClick={handleConfirmSendButton}
+                      className="min-h-[42px] px-5 py-2 rounded-full bg-primary hover:bg-primary-bright text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>
+                        {submittingVoiceCard
+                          ? t.orbStates.thinking
+                          : language === 'ur'
+                          ? 'ابھی بھیجیں'
+                          : 'Send now'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+            {/* Offline Retry Card */}
+            {voiceSubmissionResult?.offlineRetryPending && (
+              <div
+                role="alert"
+                className="rounded-2xl bg-surface border border-lavender/45 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-lavender shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-semibold text-white">
+                      {t.voice.connectionLabels.offline}
+                    </p>
+                    <p className="text-xs text-secondary-text mt-0.5">
+                      {voiceSubmissionResult.errorMessage}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isOffline || submittingVoiceCard}
+                  onClick={async () => {
+                    setSubmittingVoiceCard(true);
+                    try {
+                      const outcome = await executeConfirmedSubmit({
+                        channelIds: voiceSubmissionResult.channelIds,
+                        triggerSource: 'button',
+                        complaintIdHint: voiceSubmissionResult.complaint?.id,
+                      });
+                      const reply = buildTruthfulOutcomeReply(outcome);
+                      addTranscriptMessage({
+                        sender: 'agent',
+                        text: reply.text,
+                        isUrdu: reply.isUrdu,
+                      });
+                    } finally {
+                      setSubmittingVoiceCard(false);
+                    }
+                  }}
+                  className="min-h-[42px] px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{language === 'ur' ? 'دوبارہ بھیجیں' : 'Retry send'}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Gmail Connection Expired Card (1 reconnect button) */}
+            {voiceSubmissionResult?.gmailReconnectNeeded && (
+              <div
+                role="alert"
+                className="rounded-2xl bg-surface border border-emergency/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5">
+                  <Mail className="w-4 h-4 text-emergency shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-semibold text-white">
+                      {language === 'ur'
+                        ? 'جی میل کنکشن کی مدت ختم ہو گئی'
+                        : 'Gmail connection expired'}
+                    </p>
+                    <p className="text-xs text-secondary-text mt-0.5">
+                      {voiceSubmissionResult.errorMessage ||
+                        'Reconnect Gmail once to send your prepared complaint email.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={reconnectingGmail}
+                  onClick={handleReconnectGmailVoice}
+                  className="min-h-[44px] px-4 py-2 rounded-full bg-primary hover:bg-primary-bright text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${reconnectingGmail ? 'animate-spin' : ''}`} />
+                  <span>
+                    {reconnectingGmail
+                      ? t.orbStates.connecting
+                      : language === 'ur'
+                      ? 'جی میل دوبارہ منسلک کریں'
+                      : 'Reconnect Gmail'}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* WhatsApp Tap Required or Result Summary Card */}
+            {voiceSubmissionResult && !voiceSubmissionResult.offlineRetryPending && (
+              <div
+                role="region"
+                aria-label={t.result.statusTitle}
+                className="rounded-2xl bg-surface border border-white/10 p-4 flex flex-col gap-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {voiceSubmissionResult.statuses.map((status) => (
+                      <span
+                        key={status}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary/15 border border-primary/35 text-[11px] font-medium text-primary"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        {status}
+                      </span>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleNewVoiceComplaint}
+                    className="min-h-[36px] px-3 py-1 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{t.result.newComplaintBtn}</span>
+                  </button>
+                </div>
+
+                {voiceSubmissionResult.whatsappTruncated && (
+                  <p className="text-xs text-lavender">{t.review.whatsappTruncated}</p>
+                )}
+
+                {voiceSubmissionResult.whatsappStatus === 'tap_required' &&
+                  voiceSubmissionResult.whatsappUrl && (
+                    <p className="text-xs text-secondary-text">
+                      {t.result.popupBlockedBanner}
+                    </p>
+                  )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {voiceSubmissionResult.whatsappUrl && (
+                    <button
+                      type="button"
+                      onClick={handleOpenWhatsappVoice}
+                      className="min-h-[44px] px-4 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>{t.result.openWhatsappAgain}</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {voiceSubmissionResult.whatsappStatus === 'opened' &&
+                    voiceSubmissionResult.complaint &&
+                    !voiceSubmissionResult.statuses.includes('User says sent') && (
+                      <button
+                        type="button"
+                        onClick={handleMarkWhatsappSentVoice}
+                        className="min-h-[42px] px-4 py-2 rounded-full bg-surface-2 hover:bg-white/10 border border-white/15 text-xs font-medium text-white cursor-pointer"
+                      >
+                        {t.result.userSaysSentBtn}
+                      </button>
+                    )}
+
+                  <button
+                    type="button"
+                    onClick={handleCopyVoiceReport}
+                    className="min-h-[42px] px-4 py-2 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{t.result.copyReport}</span>
+                  </button>
+
+                  <Link
+                    href="/complaints"
+                    className="min-h-[42px] px-4 py-2 rounded-full bg-surface-2 hover:bg-white/10 border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5"
+                  >
+                    <span>{t.result.viewComplaintsBtn}</span>
+                  </Link>
+                </div>
+              </div>
             )}
 
             {/* Text Mode Input + Suggested Prompt Chips */}

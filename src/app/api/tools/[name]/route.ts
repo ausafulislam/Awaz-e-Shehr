@@ -1,10 +1,13 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { checkHazardInText } from '@/lib/hazard';
+import { hasArabicScript, hasDevanagari } from '@/lib/script';
 import { recordAuditEvent } from '@/lib/server/audit';
 import { requireAuth } from '@/lib/server/auth';
 import { getServerDirectoryLabels } from '@/lib/server/directory';
+import { getGeminiTextModels } from '@/lib/server/env';
 import { ApiError, handleApiError, logServerEvent } from '@/lib/server/errors';
+import { getGeminiServerClient } from '@/lib/server/gemini';
 import { requireAllowedOrigin } from '@/lib/server/origin';
 import { ComplaintCategorySchema, ImpactSchema } from '@/lib/server/complaintSchemas';
 import { enforceUserAndIpRateLimit } from '@/lib/server/rateLimit';
@@ -42,16 +45,26 @@ const ComposeReportSchema = z
     area: z.string().min(1).max(200),
     startedAt: z.string().min(1).max(160),
     impact: ImpactSchema,
-    consumerNumber: z.string().max(40).optional(),
+    consumerNumber: z.string().max(40).nullable().optional(),
     summary: z.string().min(1).max(1000),
     language: z.enum(['en', 'ur']).optional(),
   })
   .strict();
 
-const RequestApprovalSchema = z
+const ChannelIdsArraySchema = z
+  .array(z.enum(['ke_email', 'ke_whatsapp']))
+  .min(1)
+  .max(2);
+
+const RequestSendConfirmationSchema = z
   .object({
-    channelChoice: z.enum(['email', 'whatsapp', 'both']).optional(),
-    summaryConfirmedByUser: z.boolean(),
+    channelIds: ChannelIdsArraySchema.default(['ke_email']),
+  })
+  .strict();
+
+const SubmitComplaintSchema = z
+  .object({
+    channelIds: ChannelIdsArraySchema.default(['ke_email']),
   })
   .strict();
 
@@ -78,6 +91,81 @@ const IMPACT_LABELS: Record<ImpactLevel, string> = {
   whole_street: 'Whole street / block',
   unknown: 'Not provided',
 };
+
+async function ensureEnglishFieldsForReport(input: {
+  categoryLabel: string;
+  area: string;
+  startedAt: string;
+  impactLabel: string;
+  summary: string;
+}): Promise<{ area: string; startedAt: string; summary: string }> {
+  const needsTranslation = [input.area, input.startedAt, input.summary].some(
+    (v) => hasArabicScript(v) || hasDevanagari(v)
+  );
+  if (!needsTranslation) {
+    return {
+      area: input.area.trim(),
+      startedAt: input.startedAt.trim(),
+      summary: input.summary.trim(),
+    };
+  }
+
+  const ai = getGeminiServerClient();
+  if (!ai) {
+    return {
+      area: input.area.trim(),
+      startedAt: input.startedAt.trim(),
+      summary: `${input.categoryLabel} reported (${input.impactLabel.toLowerCase()}).`,
+    };
+  }
+
+  const { primary, fallback } = getGeminiTextModels();
+  const prompt = [
+    'Convert these Karachi electricity complaint fields into clear, polite English in Latin letters.',
+    'Transliterate Karachi neighborhood/block names cleanly into standard Latin spelling (e.g. Gulshan-e-Iqbal, Block 13-D).',
+    'Never invent missing facts. Return strictly a JSON object with keys "area", "startedAt", "summary".',
+    JSON.stringify({
+      area: input.area,
+      startedAt: input.startedAt,
+      summary: input.summary,
+    }),
+  ].join('\n');
+
+  const callModel = async (model: string) => {
+    const res = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+      },
+    });
+    return JSON.parse((res.text ?? '').trim()) as {
+      area?: string;
+      startedAt?: string;
+      summary?: string;
+    };
+  };
+
+  try {
+    let parsed: { area?: string; startedAt?: string; summary?: string };
+    try {
+      parsed = await callModel(primary);
+    } catch {
+      parsed = await callModel(fallback);
+    }
+    return {
+      area: parsed.area?.trim() || input.area.trim(),
+      startedAt: parsed.startedAt?.trim() || input.startedAt.trim(),
+      summary: parsed.summary?.trim() || input.summary.trim(),
+    };
+  } catch {
+    return {
+      area: input.area.trim(),
+      startedAt: input.startedAt.trim(),
+      summary: input.summary.trim(),
+    };
+  }
+}
 
 export async function POST(
   request: Request,
@@ -182,31 +270,45 @@ export async function POST(
         const impactLabel = IMPACT_LABELS[args.impact];
         const consumer = args.consumerNumber?.trim() || 'Not provided';
 
-        const emailSubject = `Electricity Complaint: ${categoryLabel} — ${args.area.trim()}`;
+        const english = await ensureEnglishFieldsForReport({
+          categoryLabel,
+          area: args.area,
+          startedAt: args.startedAt,
+          impactLabel,
+          summary: args.summary,
+        });
+
+        const signOffName = user.name?.trim() || 'Resident';
+        const emailSubject = `Electricity Complaint: ${categoryLabel} — ${english.area}`;
         const emailBody = [
           'Dear Team,',
           '',
-          'Please find the electricity complaint details prepared via Awaz-e-Shehr:',
+          'Please find the electricity complaint details below:',
           '',
           `- Category: ${categoryLabel}`,
-          `- Area / Location: ${args.area.trim()}`,
-          `- Started: ${args.startedAt.trim()}`,
+          `- Area / Location: ${english.area}`,
+          `- Started: ${english.startedAt}`,
           `- Impact: ${impactLabel}`,
           `- Consumer Number: ${consumer}`,
           `- Hazard Reported: ${hazardCheck.hazard ? 'Yes (Safety alert triggered)' : 'No'}`,
           '',
-          `Summary: ${args.summary.trim()}`,
+          `Summary: ${english.summary}`,
           '',
-          'Prepared by the user via Awaz-e-Shehr (independent assistant).',
+          'Regards,',
+          signOffName,
+          '',
+          'Prepared via Awaz-e-Shehr (independent assistant).',
         ].join('\n');
 
         const whatsappText = [
           `*Electricity Complaint (${categoryLabel})*`,
-          `Area: ${args.area.trim()}`,
-          `Started: ${args.startedAt.trim()}`,
+          `Area: ${english.area}`,
+          `Started: ${english.startedAt}`,
           `Impact: ${impactLabel}`,
           `Consumer No: ${consumer}`,
-          `Summary: ${args.summary.trim()}`,
+          `Summary: ${english.summary}`,
+          '',
+          `Regards, ${signOffName}`,
         ].join('\n');
 
         logServerEvent({ event: 'tool_compose_report', uid, status: 200 });
@@ -222,23 +324,28 @@ export async function POST(
         });
       }
 
-      case 'request_approval': {
-        const args = await parseStrictBody(request, RequestApprovalSchema);
-        if (!args.summaryConfirmedByUser) {
-          return NextResponse.json({
-            ok: false,
-            openReviewScreen: false,
-            message: 'Read back the short summary to the user and confirm before requesting approval.',
-          });
-        }
-        await recordAuditEvent({ uid, event: 'tool_request_approval', statusCode: 200 });
-        logServerEvent({ event: 'tool_request_approval', uid, status: 200 });
+      case 'request_send_confirmation': {
+        const args = await parseStrictBody(request, RequestSendConfirmationSchema);
+        const deduped = Array.from(new Set(args.channelIds));
+        await recordAuditEvent({ uid, event: 'tool_request_send_confirmation', statusCode: 200 });
+        logServerEvent({ event: 'tool_request_send_confirmation', uid, status: 200 });
         return NextResponse.json({
           ok: true,
-          openReviewScreen: true,
-          channelChoice: args.channelChoice ?? 'email',
+          awaitingConfirmation: true,
+          channelIds: deduped,
           message:
-            'Review screen opened. Nothing has been sent yet; wait for the user to tap Approve and Send.',
+            'Confirmation prompt opened. Ask the user to confirm sending and wait for their explicit yes before calling submit_complaint.',
+        });
+      }
+
+      case 'submit_complaint': {
+        const args = await parseStrictBody(request, SubmitComplaintSchema);
+        const deduped = Array.from(new Set(args.channelIds));
+        await recordAuditEvent({ uid, event: 'tool_submit_complaint', statusCode: 200 });
+        logServerEvent({ event: 'tool_submit_complaint', uid, status: 200 });
+        return NextResponse.json({
+          ok: true,
+          channelIds: deduped,
         });
       }
 

@@ -2,7 +2,7 @@
 
 import { agentService } from '@/services';
 import { SimulatedSpeechSource } from '@/services/audioSources';
-import { useAwazStore } from '@/store/useAwazStore';
+import { computeComplaintDraftHash, useAwazStore } from '@/store/useAwazStore';
 import { detectUrduScript } from '@/lib/hazard';
 
 let activeTimers: ReturnType<typeof setTimeout>[] = [];
@@ -90,6 +90,17 @@ export function runScenario(
         }
       }
 
+      if (step.requestConfirmation) {
+        const latestFields = useAwazStore.getState().fields;
+        currentStore.setPendingConfirmation({
+          draftHash: computeComplaintDraftHash(latestFields),
+          channelIds: step.requestConfirmation.channelIds,
+          confirmed: false,
+          readbackCompleted: true,
+          status: 'awaiting',
+        });
+      }
+
       if (step.triggerHazard) {
         currentStore.setHazardOverlayOpen(true);
         currentStore.setSessionActive(false);
@@ -102,6 +113,9 @@ export function runScenario(
         if (onNavigate) {
           onNavigate('/review');
         }
+      } else if (step.orbState === 'idle') {
+        currentStore.setSessionActive(false);
+        stopActiveScenario();
       }
     }, cumulativeDelay);
 

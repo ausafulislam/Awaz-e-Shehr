@@ -1,9 +1,18 @@
 'use client';
 
 import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@google/genai';
-import { checkHazardInText, detectUrduScript } from '@/lib/hazard';
+import { normalizeChannelIds } from '@/lib/confirmation';
+import { checkHazardInText } from '@/lib/hazard';
+import {
+  hasArabicScript,
+  hasDevanagari,
+  needsScriptNormalization,
+  normalizeTranscriptText,
+  sanitizeInterimTranscript,
+} from '@/lib/script';
+import { executeConfirmedSubmit } from '@/lib/voiceSubmit';
 import { apiFetch, ApiClientError } from '@/services/apiClient';
-import { useAwazStore } from '@/store/useAwazStore';
+import { computeComplaintDraftHash, useAwazStore } from '@/store/useAwazStore';
 import type { ComplaintCategory, ComplaintFields, ImpactLevel } from '@/types/awaz';
 
 interface EphemeralSessionResponse {
@@ -16,8 +25,8 @@ interface ToolRouteResponse {
   ok: boolean;
   hazardTriggered?: boolean;
   matchedTerm?: string | null;
-  openReviewScreen?: boolean;
-  channelChoice?: 'email' | 'whatsapp' | 'both';
+  awaitingConfirmation?: boolean;
+  channelIds?: ('ke_email' | 'ke_whatsapp')[];
   updatedFields?: Partial<ComplaintFields>;
   channels?: { channelId: string; label: string; labelUr: string }[];
   report?: {
@@ -68,8 +77,11 @@ export class GeminiLiveVoiceSession {
   private userTranscriptBuffer = '';
   private agentTranscriptBuffer = '';
   private recentUserHazardWindow = '';
+  private readbackTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private onNavigate: (path: string) => void) {}
+  constructor(private onNavigate?: (path: string) => void) {
+    void this.onNavigate;
+  }
 
   async start(options: { withMic: boolean }): Promise<{ model: string }> {
     const store = useAwazStore.getState();
@@ -298,6 +310,11 @@ export class GeminiLiveVoiceSession {
     // Interruption: clear audio queue immediately
     if (content?.interrupted) {
       this.clearPlaybackQueue();
+      if (store.pendingConfirmation?.status === 'awaiting' && !store.pendingConfirmation.readbackCompleted) {
+        if (this.agentTranscriptBuffer.trim().length > 0) {
+          store.markConfirmationReadbackComplete();
+        }
+      }
       this.finalizeAgentTranscript();
       store.setOrbState(this.muted ? 'muted' : 'listening');
     }
@@ -306,17 +323,18 @@ export class GeminiLiveVoiceSession {
     const interimUser = content?.interimInputTranscription?.text;
     if (interimUser) {
       this.runHazardCheck(`${this.recentUserHazardWindow} ${interimUser}`);
+      const sanitized = sanitizeInterimTranscript(interimUser);
       if (this.interimUserId) {
         store.updateTranscriptMessage(this.interimUserId, {
-          text: interimUser,
-          isUrdu: detectUrduScript(interimUser),
+          text: sanitized.displayText,
+          isUrdu: sanitized.isUrdu,
           isInterim: true,
         });
       } else {
         this.interimUserId = store.addTranscriptMessage({
           sender: 'user',
-          text: interimUser,
-          isUrdu: detectUrduScript(interimUser),
+          text: sanitized.displayText,
+          isUrdu: sanitized.isUrdu,
           isInterim: true,
         });
       }
@@ -327,17 +345,19 @@ export class GeminiLiveVoiceSession {
       this.userTranscriptBuffer += inputTranscript;
       this.recentUserHazardWindow = `${this.recentUserHazardWindow} ${inputTranscript}`.slice(-500);
       this.runHazardCheck(this.recentUserHazardWindow);
+      const rawUser = this.userTranscriptBuffer.trim();
+      const safeUserDisplay = hasDevanagari(rawUser) ? '...' : rawUser;
       if (this.interimUserId) {
         store.updateTranscriptMessage(this.interimUserId, {
-          text: this.userTranscriptBuffer.trim(),
-          isUrdu: detectUrduScript(this.userTranscriptBuffer),
+          text: safeUserDisplay,
+          isUrdu: hasArabicScript(safeUserDisplay),
           isInterim: false,
         });
       } else {
         this.interimUserId = store.addTranscriptMessage({
           sender: 'user',
-          text: this.userTranscriptBuffer.trim(),
-          isUrdu: detectUrduScript(this.userTranscriptBuffer),
+          text: safeUserDisplay,
+          isUrdu: hasArabicScript(safeUserDisplay),
           isInterim: false,
         });
       }
@@ -349,17 +369,19 @@ export class GeminiLiveVoiceSession {
       // Finalize user turn bubble once model starts responding
       this.finalizeUserTranscript();
       this.agentTranscriptBuffer += outputTranscript;
+      const rawAgent = this.agentTranscriptBuffer.trim();
+      const safeAgentDisplay = hasDevanagari(rawAgent) ? '...' : rawAgent;
       if (this.interimAgentId) {
         store.updateTranscriptMessage(this.interimAgentId, {
-          text: this.agentTranscriptBuffer.trim(),
-          isUrdu: detectUrduScript(this.agentTranscriptBuffer),
+          text: safeAgentDisplay,
+          isUrdu: hasArabicScript(safeAgentDisplay),
           isInterim: false,
         });
       } else {
         this.interimAgentId = store.addTranscriptMessage({
           sender: 'agent',
-          text: this.agentTranscriptBuffer.trim(),
-          isUrdu: detectUrduScript(this.agentTranscriptBuffer),
+          text: safeAgentDisplay,
+          isUrdu: hasArabicScript(safeAgentDisplay),
           isInterim: false,
         });
       }
@@ -377,17 +399,19 @@ export class GeminiLiveVoiceSession {
         }
         if (part.text && !outputTranscript) {
           this.agentTranscriptBuffer += part.text;
+          const rawAgent = this.agentTranscriptBuffer.trim();
+          const safeAgentDisplay = hasDevanagari(rawAgent) ? '...' : rawAgent;
           if (this.interimAgentId) {
             store.updateTranscriptMessage(this.interimAgentId, {
-              text: this.agentTranscriptBuffer.trim(),
-              isUrdu: detectUrduScript(this.agentTranscriptBuffer),
+              text: safeAgentDisplay,
+              isUrdu: hasArabicScript(safeAgentDisplay),
               isInterim: false,
             });
           } else {
             this.interimAgentId = store.addTranscriptMessage({
               sender: 'agent',
-              text: this.agentTranscriptBuffer.trim(),
-              isUrdu: detectUrduScript(this.agentTranscriptBuffer),
+              text: safeAgentDisplay,
+              isUrdu: hasArabicScript(safeAgentDisplay),
               isInterim: false,
             });
           }
@@ -398,6 +422,9 @@ export class GeminiLiveVoiceSession {
     // Waiting for user / turn complete transitions
     if (content?.waitingForInput) {
       this.finalizeUserTranscript();
+      if (store.pendingConfirmation?.status === 'awaiting' && !store.pendingConfirmation.readbackCompleted) {
+        store.markConfirmationReadbackComplete();
+      }
       if (store.orbState !== 'hazard') {
         store.setOrbState('thinking');
       }
@@ -405,25 +432,57 @@ export class GeminiLiveVoiceSession {
 
     if (content?.turnComplete) {
       this.finalizeAgentTranscript();
+      if (store.pendingConfirmation?.status === 'awaiting' && !store.pendingConfirmation.readbackCompleted) {
+        store.markConfirmationReadbackComplete();
+      }
       if (store.orbState !== 'hazard' && this.activeSources.size === 0) {
         store.setOrbState(this.muted ? 'muted' : store.textMode ? 'idle' : 'listening');
       }
     }
 
-    // Model-callable tools -> forwarded to authenticated server routes
+    // Model-callable tools -> forwarded to authenticated server routes / deterministic submitter
     if (message.toolCall?.functionCalls?.length) {
+      this.finalizeUserTranscript();
       this.handleToolCalls(message.toolCall.functionCalls).catch(() => {});
     }
   }
 
+  private async normalizeMessageInBackground(messageId: string, rawText: string) {
+    const uiLanguage = useAwazStore.getState().language;
+    if (!needsScriptNormalization(rawText, uiLanguage)) {
+      return;
+    }
+    const normalized = await normalizeTranscriptText(rawText, uiLanguage);
+    const currentStore = useAwazStore.getState();
+    if (!currentStore.user) return;
+    currentStore.updateTranscriptMessage(messageId, {
+      text: normalized.text,
+      isUrdu: normalized.isUrdu,
+      isInterim: false,
+    });
+  }
+
   private finalizeUserTranscript() {
+    const id = this.interimUserId;
+    const raw = this.userTranscriptBuffer.trim();
     this.interimUserId = null;
     this.userTranscriptBuffer = '';
+    if (raw) {
+      useAwazStore.getState().processConfirmationUtterance(raw);
+    }
+    if (id && raw) {
+      void this.normalizeMessageInBackground(id, raw);
+    }
   }
 
   private finalizeAgentTranscript() {
+    const id = this.interimAgentId;
+    const raw = this.agentTranscriptBuffer.trim();
     this.interimAgentId = null;
     this.agentTranscriptBuffer = '';
+    if (id && raw) {
+      void this.normalizeMessageInBackground(id, raw);
+    }
   }
 
   private runHazardCheck(text: string) {
@@ -454,6 +513,22 @@ export class GeminiLiveVoiceSession {
     for (const call of calls) {
       if (!call.name) continue;
       try {
+        if (call.name === 'submit_complaint') {
+          const rawChannelIds = Array.isArray(call.args?.channelIds)
+            ? (call.args.channelIds as string[])
+            : undefined;
+          const outcome = await executeConfirmedSubmit({
+            channelIds: rawChannelIds,
+            triggerSource: 'voice_tool',
+          });
+          functionResponses.push({
+            id: call.id,
+            name: call.name,
+            response: outcome as unknown as Record<string, unknown>,
+          });
+          continue;
+        }
+
         const result = await apiFetch<ToolRouteResponse>(
           `/api/tools/${encodeURIComponent(call.name)}`,
           {
@@ -492,13 +567,23 @@ export class GeminiLiveVoiceSession {
           this.clearPlaybackQueue();
         }
 
-        if (result.openReviewScreen) {
-          if (result.channelChoice) {
-            store.setChannelChoice(result.channelChoice);
+        if (call.name === 'request_send_confirmation' && !store.fields.hazardDetected && !store.hazardOverlayOpen) {
+          const latestFields = useAwazStore.getState().fields;
+          const channelIds = normalizeChannelIds(result.channelIds);
+          store.setPendingConfirmation({
+            draftHash: computeComplaintDraftHash(latestFields),
+            channelIds,
+            confirmed: false,
+            readbackCompleted: false,
+            status: 'awaiting',
+          });
+          if (this.readbackTimer) {
+            clearTimeout(this.readbackTimer);
           }
-          setTimeout(() => {
-            if (!this.closed) {
-              this.onNavigate('/review');
+          // Safety fallback in case model spoke confirmation prompt before invoking tool
+          this.readbackTimer = setTimeout(() => {
+            if (!this.closed && this.activeSources.size === 0) {
+              useAwazStore.getState().markConfirmationReadbackComplete();
             }
           }, 900);
         }
@@ -558,6 +643,9 @@ export class GeminiLiveVoiceSession {
       this.activeSources.delete(source);
       if (this.activeSources.size === 0 && !this.closed) {
         const s = useAwazStore.getState();
+        if (s.pendingConfirmation?.status === 'awaiting' && !s.pendingConfirmation.readbackCompleted) {
+          s.markConfirmationReadbackComplete();
+        }
         if (s.orbState === 'speaking') {
           s.setOrbState(this.muted ? 'muted' : s.textMode ? 'idle' : 'listening');
         }
@@ -637,6 +725,10 @@ export class GeminiLiveVoiceSession {
   }
 
   private cleanupResources(): void {
+    if (this.readbackTimer) {
+      clearTimeout(this.readbackTimer);
+      this.readbackTimer = null;
+    }
     if (this.telemetryRafId) {
       cancelAnimationFrame(this.telemetryRafId);
       this.telemetryRafId = 0;

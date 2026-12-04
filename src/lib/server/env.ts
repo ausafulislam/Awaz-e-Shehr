@@ -55,6 +55,13 @@ export function getGeminiLiveModels(): { primary: string; fallback: string } {
   };
 }
 
+export function getGeminiTextModels(): { primary: string; fallback: string } {
+  return {
+    primary: process.env.GEMINI_TEXT_MODEL?.trim() || 'gemini-3.5-flash-lite',
+    fallback: 'gemini-flash-lite-latest',
+  };
+}
+
 export interface ServerEnvStatusItem {
   name: string;
   required: boolean;
@@ -74,6 +81,7 @@ export function getServerEnvPresenceStatus(): ServerEnvStatusItem[] {
       required: false,
       present: Boolean(process.env.GEMINI_LIVE_MODEL_FALLBACK?.trim()),
     },
+    { name: 'GEMINI_TEXT_MODEL', required: false, present: Boolean(process.env.GEMINI_TEXT_MODEL?.trim()) },
     { name: 'FIREBASE_PROJECT_ID', required: true, present: Boolean(process.env.FIREBASE_PROJECT_ID?.trim()) },
     { name: 'FIREBASE_CLIENT_EMAIL', required: true, present: Boolean(process.env.FIREBASE_CLIENT_EMAIL?.trim()) },
     { name: 'FIREBASE_PRIVATE_KEY', required: true, present: Boolean(process.env.FIREBASE_PRIVATE_KEY?.trim()) },

@@ -11,6 +11,7 @@ import {
   signOut as firebaseSignOut,
   type User,
 } from 'firebase/auth';
+import { clearGmailSession, saveGmailSession } from '@/lib/gmailSession';
 import {
   getClientAuth,
   getFirebaseConfigErrorMessage,
@@ -21,6 +22,23 @@ import type { UserProfile } from '@/types/awaz';
 import type { IAuthService } from './interfaces';
 
 const GMAIL_COMPOSE_SCOPE = 'https://www.googleapis.com/auth/gmail.compose';
+
+function buildGoogleProvider(options?: {
+  loginHint?: string | null;
+  forceConsent?: boolean;
+}): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  provider.addScope('openid');
+  provider.addScope('email');
+  provider.addScope('profile');
+  provider.addScope(GMAIL_COMPOSE_SCOPE);
+  provider.setCustomParameters({
+    prompt: options?.forceConsent ? 'select_account consent' : 'select_account',
+    include_granted_scopes: 'true',
+    ...(options?.loginHint ? { login_hint: options.loginHint } : {}),
+  });
+  return provider;
+}
 
 export type AuthErrorCode =
   | 'CONFIG_MISSING'
@@ -170,6 +188,9 @@ export async function consumePendingRedirectResult(): Promise<AuthRedirectOutcom
     let gmailConnected = false;
     if (accessToken) {
       gmailConnected = await verifyGmailComposeScope(accessToken);
+      if (gmailConnected) {
+        saveGmailSession(result.user.uid, accessToken);
+      }
     }
     return {
       profile: mapFirebaseUser(result.user, gmailConnected),
@@ -202,12 +223,7 @@ export function subscribeToAuthChanges(
 export const realAuthService: IAuthService = {
   async signInWithGoogle(options?: { useRedirect?: boolean }): Promise<UserProfile> {
     const auth = requireRealClientAuth();
-
-    // Basic profile only on initial sign-in; Gmail scope is requested only when user selects Email
-    const provider = new GoogleAuthProvider();
-    provider.addScope('profile');
-    provider.addScope('email');
-    provider.setCustomParameters({ prompt: 'select_account' });
+    const provider = buildGoogleProvider({ forceConsent: false });
 
     if (options?.useRedirect) {
       await signInWithRedirect(auth, provider);
@@ -216,7 +232,17 @@ export const realAuthService: IAuthService = {
 
     try {
       const result = await signInWithPopup(auth, provider);
-      return mapFirebaseUser(result.user, false);
+      const cred = GoogleAuthProvider.credentialFromResult(result);
+      const accessToken = cred?.accessToken ?? null;
+      let gmailConnected = false;
+      if (accessToken) {
+        gmailConnected = await verifyGmailComposeScope(accessToken);
+        if (gmailConnected) {
+          saveGmailSession(result.user.uid, accessToken);
+        }
+      }
+      // Sign-in always succeeds even if the user unchecked the Gmail permission box
+      return mapFirebaseUser(result.user, gmailConnected);
     } catch (err) {
       if (shouldFallbackToRedirect(err)) {
         await signInWithRedirect(auth, provider);
@@ -227,6 +253,7 @@ export const realAuthService: IAuthService = {
   },
 
   async signOut(): Promise<void> {
+    clearGmailSession();
     if (isUseMocksEnabled() || !isFirebaseBrowserConfigured()) return;
     const auth = getClientAuth();
     if (!auth) return;
@@ -234,7 +261,8 @@ export const realAuthService: IAuthService = {
   },
 
   async disconnectGmail(): Promise<void> {
-    // Token lives in Zustand memory only; clearing it in store disconnects Gmail locally.
+    const auth = getClientAuth();
+    clearGmailSession(auth?.currentUser?.uid);
   },
 
   async connectGmail(options?: { useRedirect?: boolean }): Promise<{
@@ -248,12 +276,9 @@ export const realAuthService: IAuthService = {
       throw new AuthFlowError('SESSION_EXPIRED', 'Please sign in with Google first.');
     }
 
-    const provider = new GoogleAuthProvider();
-    provider.addScope(GMAIL_COMPOSE_SCOPE);
-    provider.setCustomParameters({
-      prompt: 'select_account consent',
-      include_granted_scopes: 'true',
-      ...(currentUser.email ? { login_hint: currentUser.email } : {}),
+    const provider = buildGoogleProvider({
+      loginHint: currentUser.email,
+      forceConsent: true,
     });
 
     if (options?.useRedirect) {
@@ -266,6 +291,7 @@ export const realAuthService: IAuthService = {
       const cred = GoogleAuthProvider.credentialFromResult(result);
       const accessToken = cred?.accessToken ?? null;
       if (!accessToken) {
+        clearGmailSession(currentUser.uid);
         throw new AuthFlowError(
           'GMAIL_SCOPE_REFUSED',
           'Google sign-in succeeded, but Gmail permission was not granted. You can still use WhatsApp or copy the report.'
@@ -274,12 +300,14 @@ export const realAuthService: IAuthService = {
 
       const hasComposeScope = await verifyGmailComposeScope(accessToken);
       if (!hasComposeScope) {
+        clearGmailSession(currentUser.uid);
         throw new AuthFlowError(
           'GMAIL_SCOPE_REFUSED',
           'Gmail compose permission was declined. Check the Gmail box on Google consent to send from Gmail, or use WhatsApp instead.'
         );
       }
 
+      saveGmailSession(currentUser.uid, accessToken);
       return { connected: true, accessToken };
     } catch (err) {
       if (err instanceof AuthFlowError) throw err;

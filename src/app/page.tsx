@@ -18,6 +18,7 @@ import { AwazOrb } from '@/components/orb/AwazOrb';
 import { getDictionary } from '@/i18n';
 import { useAwazStore } from '@/store/useAwazStore';
 import { formatPakistanTime } from '@/lib/hazard';
+import { startComplaintEntryFlow } from '@/lib/startIntakeFlow';
 import { usePWAInstall } from '@/hooks/usePWAInstall';
 
 export default function LandingPage() {
@@ -25,10 +26,6 @@ export default function LandingPage() {
   const language = useAwazStore((s) => s.language);
   const setLanguage = useAwazStore((s) => s.setLanguage);
   const user = useAwazStore((s) => s.user);
-  const consentAccepted = useAwazStore((s) => s.consentAccepted);
-  const setConsentModalOpen = useAwazStore((s) => s.setConsentModalOpen);
-  const setMicModalOpen = useAwazStore((s) => s.setMicModalOpen);
-  const setTextMode = useAwazStore((s) => s.setTextMode);
   const complaints = useAwazStore((s) => s.complaints);
   const loadComplaints = useAwazStore((s) => s.loadComplaints);
   const isOffline = useAwazStore((s) => s.isOffline);
@@ -72,16 +69,7 @@ export default function LandingPage() {
       addToast({ type: 'warning', title: t.system.offlineBanner });
       return;
     }
-    setTextMode(false);
-    if (!user) {
-      router.push('/signin?next=voice');
-      return;
-    }
-    if (!consentAccepted) {
-      setConsentModalOpen(true);
-      return;
-    }
-    setMicModalOpen(true);
+    void startComplaintEntryFlow({ mode: 'voice', router });
   };
 
   const handleTypeInstead = () => {
@@ -89,16 +77,7 @@ export default function LandingPage() {
       addToast({ type: 'warning', title: t.system.offlineBanner });
       return;
     }
-    setTextMode(true);
-    if (!user) {
-      router.push('/signin?next=text');
-      return;
-    }
-    if (!consentAccepted) {
-      setConsentModalOpen(true);
-      return;
-    }
-    router.push('/voice');
+    void startComplaintEntryFlow({ mode: 'text', router });
   };
 
   const recentPreview = complaints.slice(0, 2);

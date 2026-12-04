@@ -11,6 +11,12 @@ export const realAgentService: IAgentService = {
     input: string;
     currentFields: ComplaintFields;
     language: Language;
+    pendingConfirmation?: {
+      channelIds: ('ke_email' | 'ke_whatsapp')[];
+      confirmed: boolean;
+      readbackCompleted: boolean;
+    } | null;
+    userDisplayName?: string;
   }): Promise<AgentTurnResponse> {
     if (!isFirebaseBrowserConfigured()) {
       throw new ApiClientError(
@@ -26,8 +32,12 @@ export const realAgentService: IAgentService = {
     });
   },
 
-  composeReport(fields: ComplaintFields, language?: Language): ComposedReport {
-    return mockAgentService.composeReport(fields, language);
+  composeReport(
+    fields: ComplaintFields,
+    language?: Language,
+    userDisplayName?: string
+  ): ComposedReport {
+    return mockAgentService.composeReport(fields, language, userDisplayName);
   },
 
   getScenarioA(): ScenarioStep[] {

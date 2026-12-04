@@ -5,6 +5,7 @@ import {
   getFirebaseConfigErrorMessage,
   isUseMocksEnabled,
 } from '@/lib/firebaseClient';
+import { readGmailSession } from '@/lib/gmailSession';
 import {
   AuthFlowError,
   consumePendingRedirectResult,
@@ -37,6 +38,7 @@ export function AuthSessionBootstrap() {
   const setAuthInitialized = useAwazStore((s) => s.setAuthInitialized);
   const setFirebaseConfigError = useAwazStore((s) => s.setFirebaseConfigError);
   const loadComplaints = useAwazStore((s) => s.loadComplaints);
+  const loadConsentStatus = useAwazStore((s) => s.loadConsentStatus);
   const addToast = useAwazStore((s) => s.addToast);
 
   useEffect(() => {
@@ -84,16 +86,24 @@ export function AuthSessionBootstrap() {
       .finally(() => {
         if (cancelled) return;
         unsub = subscribeToAuthChanges((profile) => {
-          const matchingToken =
-            profile && pendingRedirectUid === profile.uid ? pendingGmailToken : undefined;
-          if (matchingToken) {
+          let restoredToken: string | null | undefined;
+          if (!profile) {
+            restoredToken = null;
+          } else if (pendingRedirectUid === profile.uid && pendingGmailToken) {
+            restoredToken = pendingGmailToken;
             pendingRedirectUid = null;
             pendingGmailToken = null;
+          } else {
+            const session = readGmailSession(profile.uid);
+            if (session) {
+              restoredToken = session.accessToken;
+            }
           }
-          setUserSession(profile, matchingToken);
+          setUserSession(profile, restoredToken);
           setAuthInitialized(true);
           if (profile) {
             loadComplaints();
+            void loadConsentStatus();
           }
         });
       });
@@ -102,7 +112,14 @@ export function AuthSessionBootstrap() {
       cancelled = true;
       unsub();
     };
-  }, [setUserSession, setAuthInitialized, setFirebaseConfigError, loadComplaints, addToast]);
+  }, [
+    setUserSession,
+    setAuthInitialized,
+    setFirebaseConfigError,
+    loadComplaints,
+    loadConsentStatus,
+    addToast,
+  ]);
 
   return null;
 }

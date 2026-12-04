@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { AWAZ_SYSTEM_INSTRUCTION, AWAZ_TOOL_DECLARATIONS } from '@/lib/agent/prompt';
+import { normalizeChannelIds } from '@/lib/confirmation';
 import { checkHazardInText, detectUrduScript } from '@/lib/hazard';
 import { requireAuth } from '@/lib/server/auth';
 import { getMissingGeminiVars, isGeminiConfigured } from '@/lib/server/env';
@@ -16,6 +17,15 @@ const AgentTurnSchema = z
   .object({
     input: z.string().min(1).max(2000),
     language: z.enum(['en', 'ur']),
+    pendingConfirmation: z
+      .object({
+        channelIds: z.array(z.enum(['ke_email', 'ke_whatsapp'])).min(1).max(2),
+        confirmed: z.boolean(),
+        readbackCompleted: z.boolean(),
+      })
+      .nullable()
+      .optional(),
+    userDisplayName: z.string().max(120).optional(),
     currentFields: z
       .object({
         category: ComplaintCategorySchema.nullable(),
@@ -50,7 +60,7 @@ export async function POST(request: Request) {
 
     const body = await parseStrictBody(request, AgentTurnSchema);
 
-    // Deterministic code-level hazard scan always runs before calling the model
+    // Deterministic code-level hazard check always runs before calling the model
     const hazardCheck = checkHazardInText(body.input);
     if (hazardCheck.hazard) {
       logServerEvent({ event: 'agent_turn_hazard', uid, status: 200 });
@@ -67,7 +77,6 @@ export async function POST(request: Request) {
           },
           hazardTriggered: true,
           hazardReason: hazardCheck.matchedTerm ?? 'electrical hazard',
-          readyForReview: false,
         },
         { status: 200 }
       );
@@ -95,7 +104,7 @@ export async function POST(request: Request) {
     }
 
     const contextPrompt = [
-      `Preferred UI language: ${body.language === 'ur' ? 'Urdu' : 'English/Roman Urdu'}.`,
+      `Preferred UI language: ${body.language === 'ur' ? 'Pakistani Urdu' : 'English / Pakistani Roman Urdu'}.`,
       `Current collected fields JSON: ${JSON.stringify({
         category: body.currentFields.category,
         area: body.currentFields.area,
@@ -104,8 +113,9 @@ export async function POST(request: Request) {
         hasConsumerNumber: Boolean(body.currentFields.consumerNumber),
         summary: body.currentFields.summary,
       })}`,
+      `Pending send confirmation state: ${JSON.stringify(body.pendingConfirmation ?? null)}`,
       `User message: ${body.input}`,
-      'Call tools to classify or update fields when learned, and respond with one short respectful question or summary readback.',
+      'Follow the conversation rules strictly: ask one short question for any missing required field; once collected, read back a short summary and call request_send_confirmation; only call submit_complaint after the user explicitly says yes to sending.',
     ].join('\n');
 
     const response = await ai.models.generateContent({
@@ -120,7 +130,8 @@ export async function POST(request: Request) {
     const updatedFields: Partial<ComplaintFields> = {};
     let hazardTriggered = false;
     let hazardReason: string | undefined;
-    let readyForReview = false;
+    let confirmationRequest: { channelIds: ('ke_email' | 'ke_whatsapp')[] } | undefined;
+    let submitRequest: { channelIds: ('ke_email' | 'ke_whatsapp')[] } | undefined;
 
     for (const call of response.functionCalls ?? []) {
       const args = (call.args || {}) as Record<string, unknown>;
@@ -144,8 +155,20 @@ export async function POST(request: Request) {
         if (typeof args.summary === 'string') updatedFields.summary = args.summary;
       } else if (call.name === 'compose_report' && typeof args.summary === 'string') {
         updatedFields.summary = args.summary;
-      } else if (call.name === 'request_approval' && args.summaryConfirmedByUser === true) {
-        readyForReview = true;
+      } else if (call.name === 'request_send_confirmation') {
+        const channels = Array.isArray(args.channelIds)
+          ? (args.channelIds as string[])
+          : ['ke_email'];
+        confirmationRequest = {
+          channelIds: normalizeChannelIds(channels),
+        };
+      } else if (call.name === 'submit_complaint') {
+        const channels = Array.isArray(args.channelIds)
+          ? (args.channelIds as string[])
+          : body.pendingConfirmation?.channelIds ?? ['ke_email'];
+        submitRequest = {
+          channelIds: normalizeChannelIds(channels),
+        };
       } else if (call.name === 'report_hazard') {
         hazardTriggered = true;
         hazardReason =
@@ -155,6 +178,12 @@ export async function POST(request: Request) {
         updatedFields.hazardDetected = true;
         updatedFields.hazardNote = hazardReason;
       }
+    }
+
+    // Safety guard: never emit submitRequest alongside a hazard
+    if (hazardTriggered) {
+      confirmationRequest = undefined;
+      submitRequest = undefined;
     }
 
     const replyText =
@@ -172,6 +201,8 @@ export async function POST(request: Request) {
       hazardReason = outHazard.matchedTerm ?? undefined;
       updatedFields.hazardDetected = true;
       updatedFields.hazardNote = outHazard.matchedTerm;
+      confirmationRequest = undefined;
+      submitRequest = undefined;
     }
 
     logServerEvent({ event: 'agent_turn', uid, status: 200 });
@@ -183,7 +214,8 @@ export async function POST(request: Request) {
         updatedFields,
         hazardTriggered,
         hazardReason,
-        readyForReview,
+        ...(confirmationRequest ? { confirmationRequest } : {}),
+        ...(submitRequest ? { submitRequest } : {}),
       },
       { status: 200 }
     );

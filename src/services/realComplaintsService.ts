@@ -76,16 +76,16 @@ export const realComplaintsService: IComplaintsService = {
     return data.complaint;
   },
 
-  async updateComplaint(
-    id: string,
-    patch: Partial<Pick<ComplaintRecord, 'userReference' | 'status' | 'statuses'>>
-  ): Promise<ComplaintRecord | null> {
+  async updateComplaint(id, patch): Promise<ComplaintRecord | null> {
     assertConfigured();
     const body: Record<string, unknown> = {};
     if (patch.userReference !== undefined) {
       body.userReference = patch.userReference;
     }
-    if (patch.status === 'User says sent') {
+    if (patch.markWhatsappOpened || patch.status === 'WhatsApp opened') {
+      body.markWhatsappOpened = true;
+    }
+    if (patch.markUserSent || patch.status === 'User says sent') {
       body.markUserSent = true;
     }
     const data = await apiFetch<{ complaint: ComplaintRecord }>(

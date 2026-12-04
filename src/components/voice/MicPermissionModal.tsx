@@ -61,6 +61,7 @@ export function MicPermissionModal() {
   };
 
   const handleUseText = () => {
+    if (checkingRef.current) return;
     setTextMode(true);
     setSessionActive(true);
     setOrbState('idle');

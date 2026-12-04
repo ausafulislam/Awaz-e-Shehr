@@ -22,6 +22,7 @@ const WhatsAppLinkSchema = z
     approvalToken: z.string().min(10).max(2048),
     complaintId: z.string().max(120).optional(),
     complaintPayload: ComplaintPayloadSchema.optional(),
+    deferStatus: z.boolean().optional(),
   })
   .strict();
 
@@ -68,7 +69,10 @@ export async function POST(request: Request) {
 
     const safeWa = formatSafeWhatsAppText(parsed.text);
     const url = `https://wa.me/${cleanNumber}?text=${encodeURIComponent(safeWa.text)}`;
-    const status = 'WhatsApp opened' as const;
+    const deferStatus = Boolean(parsed.deferStatus);
+    const status = (deferStatus ? 'Draft created' : 'WhatsApp opened') as
+      | 'Draft created'
+      | 'WhatsApp opened';
 
     const db = getAdminDb();
     if (!db) {
@@ -89,24 +93,31 @@ export async function POST(request: Request) {
         const ref = db.collection('complaints').doc(parsed.complaintId);
         const snap = await ref.get();
         if (snap.exists && snap.data()?.uid === uid) {
-          const existingStatuses = Array.isArray(snap.data()?.statuses)
-            ? (snap.data()?.statuses as string[])
-            : ['Draft created'];
-          const nextStatuses = existingStatuses.includes(status)
-            ? existingStatuses
-            : [...existingStatuses, status];
-          await ref.update({
-            status,
-            statuses: nextStatuses,
-            updatedAt: now,
-          });
-          savedComplaint = {
-            ...(snap.data() as Record<string, unknown>),
-            id: snap.id,
-            status,
-            statuses: nextStatuses,
-            updatedAt: now,
-          };
+          if (deferStatus) {
+            savedComplaint = {
+              ...(snap.data() as Record<string, unknown>),
+              id: snap.id,
+            };
+          } else {
+            const existingStatuses = Array.isArray(snap.data()?.statuses)
+              ? (snap.data()?.statuses as string[])
+              : ['Draft created'];
+            const nextStatuses = existingStatuses.includes(status)
+              ? existingStatuses
+              : [...existingStatuses, status];
+            await ref.update({
+              status,
+              statuses: nextStatuses,
+              updatedAt: now,
+            });
+            savedComplaint = {
+              ...(snap.data() as Record<string, unknown>),
+              id: snap.id,
+              status,
+              statuses: nextStatuses,
+              updatedAt: now,
+            };
+          }
         }
       } else if (parsed.complaintPayload) {
         const p = parsed.complaintPayload;
@@ -122,7 +133,7 @@ export async function POST(request: Request) {
           }
         }
 
-        const statuses = ['Draft created', status];
+        const statuses = deferStatus ? ['Draft created'] : ['Draft created', 'WhatsApp opened'];
         const docData: Record<string, unknown> = {
           schemaVersion: 1,
           uid,
@@ -176,7 +187,7 @@ export async function POST(request: Request) {
 
     await recordAuditEvent({
       uid,
-      event: 'whatsapp_opened',
+      event: deferStatus ? 'whatsapp_link_prepared' : 'whatsapp_opened',
       statusCode: 200,
       channelId: 'ke_whatsapp',
     });
@@ -186,6 +197,7 @@ export async function POST(request: Request) {
       {
         url,
         status,
+        deferred: deferStatus,
         ...(savedComplaint ? { complaint: savedComplaint } : {}),
       },
       { status: 200 }
